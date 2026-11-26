@@ -27,12 +27,10 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 - Le code doit fonctionner en PHP 7.4 (Debian 11), 8.2 (Debian 12) et 8.4 (Debian 13). Debian 11 est en fin de vie : la compatibilité 7.4 est maintenue par choix, le temps que les utilisateurs migrent leur Jeedom vers Debian 12 minimum.
 - Aucune syntaxe ni fonction propre à PHP 8.x : `str_starts_with`/`str_ends_with`/`str_contains` (→ `strpos`/`substr`), `match` (→ `switch`), named arguments, `enum`, `readonly`, `fibers`, union types (→ pas de type natif sur le paramètre, documenter par un docblock `@param`). Les arrow functions `fn()` sont autorisées (PHP 7.4).
 - La CI (`checkPHPCompat.yml`, PR vers `beta`) analyse `core/`, `desktop/` et `plugin_info/` avec PHPStan niveau 0 en PHP 7.4, 8.2 et 8.4.
-- Le poste de dev a PHP 8.4 dans le PATH, pour faire apparaître les régressions et les `Deprecated` (installation : `../Documentation/_docs/php-windows-dev.md`). Contrôle après modification, depuis la racine du repo :
+- Le poste de dev a PHP 8.4 dans WSL (Debian 13), pour faire apparaître les régressions et les `Deprecated` (installation : `../Documentation/_docs/dev-environment-wsl.md`). Contrôle après modification, depuis PowerShell à la racine du repo (WSL reprend le dossier courant) :
 
   ```powershell
-  Get-ChildItem core, desktop, plugin_info -Recurse -Filter *.php |
-      ForEach-Object { php -l $_.FullName 2>&1 } |
-      Where-Object { $_ -notmatch '^No syntax errors' }
+  wsl -d Debian -- bash -c 'find core desktop plugin_info -name "*.php" -exec php -l {} \; 2>&1 | grep -v "^No syntax errors" || echo "Aucune erreur de syntaxe"'
   ```
 
   PHP 8.4 ne signale pas une syntaxe 8.x incompatible avec 7.4 : ce contrôle-là relève de la règle ci-dessus et de la CI.
