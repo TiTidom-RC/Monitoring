@@ -11,6 +11,13 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 - Widgets : `core/template/{dashboard,mobile}/` (un template par type : générique, Synology, AsusWRT).
 - Connexions SSH : déléguées au plugin **SSH Manager** (`sshmanager`, repo voisin `../SSH-Manager`), dont l'état conditionne `dependancy_info()`. Installation des dépendances via `core/php/Monitoringcli.php`.
 
+## Règles fondamentales
+
+- **Cause racine, jamais de rustine** : un correctif traite la cause, à la source, quel que soit le poids du changement. La stabilité, la propreté et la pérennité du code passent toujours en premier.
+- **Historique avant correction** : avant de corriger un comportement qui semble faux, vérifier dans l'historique (commits, changelog, doc) s'il s'agit d'un choix. Un choix ne se change qu'après discussion.
+- **Un point à la fois** : chaque correctif est traité, vérifié et commité séparément, sans mélanger plusieurs sujets dans un même lot.
+- **Pas de régression** : Monitoring gère de nombreuses combinaisons (local ou distant, architecture, distribution, Synology, QNAP, AsusWRT, LXC/KVM, options de l'équipement). Un changement est vérifié pour chaque combinaison qu'il touche.
+
 ## Environnement
 
 - Dev : Windows 11, PowerShell 7. Utiliser l'outil **PowerShell** (pas Bash) pour les commandes ; les outils Grep/Glob pour chercher dans le code. Toute commande proposée à l'utilisateur est en PowerShell.

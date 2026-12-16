@@ -1,5 +1,11 @@
 # Instructions Copilot — Standards de développement
 
+## Règles fondamentales
+- **Cause racine, jamais de rustine** : un correctif traite la cause, à la source, quel que soit le poids du changement. La stabilité, la propreté et la pérennité du code passent toujours en premier.
+- **Historique avant correction** : avant de corriger un comportement qui semble faux, vérifier dans l'historique (commits, changelog, doc) s'il s'agit d'un choix. Un choix ne se change qu'après discussion.
+- **Un point à la fois** : chaque correctif est traité, vérifié et commité séparément, sans mélanger plusieurs sujets dans un même lot.
+- **Pas de régression** : Monitoring gère de nombreuses combinaisons (local ou distant, architecture, distribution, Synology, QNAP, AsusWRT, LXC/KVM, options de l'équipement). Un changement est vérifié pour chaque combinaison qu'il touche.
+
 ## Environnement et terminal
 - OS : Windows 11 (PowerShell 7).
 - Contrainte : ne jamais proposer bash/grep. Utiliser `Select-String`.
