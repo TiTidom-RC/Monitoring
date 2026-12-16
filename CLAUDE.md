@@ -1,6 +1,8 @@
 # CLAUDE.md
 
 > Pendant de `.github/copilot-instructions.md` (instructions Copilot) : toute règle commune ajoutée ou modifiée ici est à reporter là-bas, et inversement.
+>
+> **Où reprendre** (versions, chantier en cours, suites ; fait foi sur toute note locale) : `../Documentation/_docs/Monitoring/resume-notes.md`, à lire en début de session et à mettre à jour à chaque étape.
 
 ## Contexte
 

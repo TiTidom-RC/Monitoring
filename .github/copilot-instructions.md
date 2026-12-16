@@ -1,5 +1,7 @@
 # Instructions Copilot — Standards de développement
 
+> **Où reprendre** (versions, chantier en cours, suites) : `../Documentation/_docs/Monitoring/resume-notes.md`, à lire en début de session et à mettre à jour à chaque étape.
+
 ## Règles fondamentales
 - **Cause racine, jamais de rustine** : un correctif traite la cause, à la source, quel que soit le poids du changement. La stabilité, la propreté et la pérennité du code passent toujours en premier.
 - **Historique avant correction** : avant de corriger un comportement qui semble faux, vérifier dans l'historique (commits, changelog, doc) s'il s'agit d'un choix. Un choix ne se change qu'après discussion.
