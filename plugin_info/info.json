@@ -1,7 +1,7 @@
 {
 	"id": "Monitoring",
 	"name": "Monitoring",
-	"pluginVersion": "3.4.8",
+	"pluginVersion": "4.0.0",
 	"description": {
 		"fr_FR": "Plugin pour surveiller vos systèmes Linux, NAS (Synology, QNAP, Medion), Proxmox, LXC et routeurs ASUS-WRT (locaux ou distants via SSH) : distribution, uptime, charge système, RAM, swap, disques, réseau, CPU, températures et commandes personnalisées.",
 		"en_US": "Plugin to monitor your Linux systems, NAS (Synology, QNAP, Medion), Proxmox, LXC and ASUS-WRT routers (local or remote via SSH): distribution, uptime, system load, RAM, swap, disks, network, CPU, temperatures and custom commands.",
@@ -13,7 +13,7 @@
 	"utilization": "Créez un équipement, définissez son type (local/distant SSH), activez les commandes souhaitées et configurez les seuils d'alerte pour une surveillance optimale.",
 	"licence": "AGPL",
 	"author": "TiTidom",
-	"require": "4.4.2",
+	"require": "4.6.2",
 	"hasDependency": true,
 	"category": "monitoring",
 	"language": [
@@ -33,7 +33,7 @@
 		"atlas"
 	],
 	"os": {
-		"min": 11
+		"min": 12
 	},
 	"link": {
 		"forum": "https://community.jeedom.com/tag/plugin-monitoring",

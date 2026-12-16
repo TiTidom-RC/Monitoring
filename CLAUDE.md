@@ -21,26 +21,25 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 ## Environnement
 
 - Dev : Windows 11, PowerShell 7. Utiliser l'outil **PowerShell** (pas Bash) pour les commandes ; les outils Grep/Glob pour chercher dans le code. Toute commande proposée à l'utilisateur est en PowerShell.
-- Cible : Jeedom sur Debian 11/12/13. Aucun Jeedom local : valider par `php -l`, la CI et une relecture, et signaler ce qui reste à tester sur une box.
+- Cible : Jeedom sur Debian 12/13 (Debian 12 minimum depuis la version 4.0.0 ; les systèmes surveillés ne sont pas concernés). Aucun Jeedom local : valider par `php -l`, la CI et une relecture, et signaler ce qui reste à tester sur une box.
 
 ## Workflow Git
 
 - **Commits** : faits exclusivement par l'utilisateur via GitHub Desktop. Ne jamais commiter, pousser ni ouvrir de PR soi-même. En fin de tâche, lister les fichiers modifiés. Quand c'est utile pour garder des commits propres et séparés (par exemple avant d'enchaîner sur une autre tâche), signaler que c'est le bon moment pour committer, en précisant le périmètre du commit.
-- Branches : `dev` → PR vers `beta` → stable. La CI tourne sur les PR vers `beta`.
+- Branches : `dev` → PR vers `beta` → stable. La CI tourne sur les PR vers `beta`. La refonte 4.0.0 se fait sur la branche `v4`, fusionnée dans `dev` à sa sortie.
 - `core/i18n/*.json` est généré par le workflow `translations.yml` : ne jamais l'éditer à la main.
 
 ## Compatibilité PHP
 
-- Le code doit fonctionner en PHP 7.4 (Debian 11), 8.2 (Debian 12) et 8.4 (Debian 13). Debian 11 est en fin de vie : la compatibilité 7.4 est maintenue par choix, le temps que les utilisateurs migrent leur Jeedom vers Debian 12 minimum.
-- Aucune syntaxe ni fonction propre à PHP 8.x : `str_starts_with`/`str_ends_with`/`str_contains` (→ `strpos`/`substr`), `match` (→ `switch`), named arguments, `enum`, `readonly`, `fibers`, union types (→ pas de type natif sur le paramètre, documenter par un docblock `@param`). Les arrow functions `fn()` sont autorisées (PHP 7.4).
-- La CI (`checkPHPCompat.yml`, PR vers `beta`) analyse `core/`, `desktop/` et `plugin_info/` avec PHPStan niveau 0 en PHP 7.4, 8.2 et 8.4.
+- PHP **8.2 minimum, sans repli 7.4** (Debian 12 est la cible minimum supportée depuis la version 4.0.0) ; le code doit aussi fonctionner en PHP 8.4 (Debian 13). Les syntaxes 8.0+ (`match`, `str_contains`/`str_starts_with`, named arguments, `enum`, `readonly`, union types) sont utilisables librement, sans commentaire `// TODO: PHP X.Y`. Ne pas utiliser de syntaxe > 8.2 (la CI teste 8.2).
+- La CI (`checkPHPCompat.yml`, PR vers `beta`) analyse `core/`, `desktop/` et `plugin_info/` avec PHPStan niveau 0 en PHP 8.2 et 8.4.
 - Le poste de dev a PHP 8.4 dans WSL (Debian 13), pour faire apparaître les régressions et les `Deprecated` (installation : `../Documentation/_docs/dev-environment-wsl.md`). Contrôle après modification, depuis PowerShell à la racine du repo (WSL reprend le dossier courant) :
 
   ```powershell
   wsl -d Debian -- bash -c 'find core desktop plugin_info -name "*.php" -exec php -l {} \; 2>&1 | grep -v "^No syntax errors" || echo "Aucune erreur de syntaxe"'
   ```
 
-  PHP 8.4 ne signale pas une syntaxe 8.x incompatible avec 7.4 : ce contrôle-là relève de la règle ci-dessus et de la CI.
+  PHP 8.4 ne signale pas une syntaxe 8.3+ incompatible avec 8.2 : ce contrôle-là relève de la règle ci-dessus et de la CI.
 
 ## Conventions de code
 
