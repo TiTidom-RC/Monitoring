@@ -3225,9 +3225,16 @@ class Monitoring extends eqLogic {
 		$cnx_ssh = '';
 	
 		if (class_exists('sshmanager')) {
+			// SSH Manager 2.0 minimum : méthodes et résultats de son contrat (sshmanager::VERSION n'existe pas avant).
+			if (!defined('sshmanager::VERSION') || sshmanager::VERSION < 2) {
+				log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection :: SSH Manager 2.0 minimum requis (version installée : ' . config::byKey('pluginVersion', 'sshmanager', 'N/A') . ')');
+				return ['KO', $hostId];
+			}
 			try {
-				$cnx_ssh = sshmanager::checkSSHConnection($hostId) ? 'OK' : 'KO';
-				log::add('Monitoring', ($cnx_ssh == 'KO' ? 'error': 'debug'), '['. $this->getName() .'][SSH-CNX] Connection :: ' . $cnx_ssh);
+				// Échec : exception, déjà journalisée par SSH Manager.
+				sshmanager::checkConnection((int) $hostId);
+				$cnx_ssh = 'OK';
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] Connection :: ' . $cnx_ssh);
 			} catch (Exception $e) {
 				log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection Exception :: '. $e->getMessage());
 				$cnx_ssh = 'KO';
@@ -3283,7 +3290,16 @@ class Monitoring extends eqLogic {
 	public function execSSH(?string $hostId, string $cmd_ssh = '', string $cmdName_ssh = '', float $cmd_delay = 0.0) {
 		$cmdResult_ssh = '';
 		try {
-			$cmdResult_ssh = sshmanager::executeCmds($hostId, $cmd_ssh, $cmdName_ssh);
+			// Une commande par appel, son nom comme clé (repris dans le log de SSH Manager). Résultat : la sortie
+			// standard de la commande terminée ; vide après un délai dépassé, une connexion perdue ou une commande vide.
+			// Le code de retour n'est pas pris en compte.
+			$result = sshmanager::executeCmds((int) $hostId, [$cmdName_ssh => $cmd_ssh])[$cmdName_ssh];
+			if ($result->status === sshmanager_commandStatus::Completed) {
+				$cmdResult_ssh = trim($result->output);
+			}
+			if ($result->errorOutput !== '') {
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Stderr :: ' . str_replace(["\r\n", "\n"], '\\n', trim($result->errorOutput)));
+			}
 			if (!empty($cmdResult_ssh)) {
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", $cmd_ssh));
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Result :: ' . $cmdResult_ssh);
@@ -3294,12 +3310,6 @@ class Monitoring extends eqLogic {
 				usleep((int) ($cmd_delay * 1000000)); // Conversion en microsecondes
 			}
 
-		} catch (SSHException $ex) {
-			$cmdResult_ssh = '';
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", $cmd_ssh));
-			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' SSHException :: ' . $ex->getMessage());
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' SSHException LastError :: ' . $ex->getLastError());
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' SSHException Logs ::' . "\r\n" . $ex->getLog());
 		} catch (Exception $e) {
 			$cmdResult_ssh = '';
 			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", $cmd_ssh));
@@ -3846,9 +3856,9 @@ class Monitoring extends eqLogic {
 					$perso4 = !empty($perso4_cmd) ? $this->execSSH($hostId, $perso4_cmd, 'Perso4', $cmd_delay) : '';
 
 					// Fermeture explicite de la connexion SSH
-					if (class_exists('sshmanager') && method_exists('sshmanager', 'closeConnection')) {
+					if (class_exists('sshmanager')) {
 						try {
-							sshmanager::closeConnection($hostId);
+							sshmanager::closeConnection((int) $hostId);
 							log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] Connexion SSH fermée');
 						} catch (Exception $e) {
 							log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Erreur lors de la fermeture :: ' . $e->getMessage());
@@ -4267,9 +4277,9 @@ class Monitoring extends eqLogic {
 				}
 				
 				// Fermeture explicite de la connexion SSH
-				if (class_exists('sshmanager') && method_exists('sshmanager', 'closeConnection')) {
+				if (class_exists('sshmanager')) {
 					try {
-						sshmanager::closeConnection($hostId);
+						sshmanager::closeConnection((int) $hostId);
 						log::add('Monitoring', 'debug', '['. $equipement .'][SSH-CNX] Connexion SSH fermée');
 					} catch (Exception $e) {
 						log::add('Monitoring', 'warning', '['. $equipement .'][SSH-CNX] Erreur lors de la fermeture :: ' . $e->getMessage());
