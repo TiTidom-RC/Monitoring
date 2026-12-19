@@ -14,6 +14,7 @@
 	"licence": "AGPL",
 	"author": "TiTidom",
 	"require": "4.6.2",
+	"requireOsVersion": "12",
 	"hasDependency": true,
 	"category": "monitoring",
 	"language": [
