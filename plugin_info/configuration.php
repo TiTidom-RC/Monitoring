@@ -42,25 +42,19 @@ $_versionSSHManager = config::byKey('pluginVersion', 'sshmanager', 'N/A');
 $_branchSSHManager = config::byKey('pluginBranch', 'sshmanager', 'N/A');
 $_branchMonitoring = config::byKey('pluginBranch', 'Monitoring', 'N/A');
 
-if (strpos($_branchMonitoring, 'stable') !== false) {
-    $_labelBranchMon = '<span class="label label-success text-capitalize">' . $_branchMonitoring . '</span>';
-} elseif (strpos($_branchMonitoring, 'beta') !== false) {
-    $_labelBranchMon = '<span class="label label-warning text-capitalize">' . $_branchMonitoring . '</span>';
-} elseif (strpos($_branchMonitoring, 'dev') !== false) {
-    $_labelBranchMon = '<span class="label label-danger text-capitalize">' . $_branchMonitoring . '</span>';
-} else {
-    $_labelBranchMon = '<span class="label label-info">N/A</span>';
-}
-
-if (strpos($_branchSSHManager, 'stable') !== false) {
-    $_labelBranchSSHM = '<span class="label label-success text-capitalize">' . $_branchSSHManager . '</span>';
-} elseif (strpos($_branchSSHManager, 'beta') !== false) {
-    $_labelBranchSSHM = '<span class="label label-warning text-capitalize">' . $_branchSSHManager . '</span>';
-} elseif (strpos($_branchSSHManager, 'dev') !== false) {
-    $_labelBranchSSHM = '<span class="label label-danger text-capitalize">' . $_branchSSHManager . '</span>';
-} else {
-    $_labelBranchSSHM = '<span class="label label-info">N/A</span>';
-}
+// Étiquette de la branche installée, par son nom tel quel : couleur selon stable, beta ou dev, bleue pour une autre
+// branche GitHub (installation de développement) ou une branche inconnue (N/A).
+$_branchLabel = function (string $branch): string {
+    $color = match (true) {
+        str_contains($branch, 'stable') => 'success',
+        str_contains($branch, 'beta') => 'warning',
+        str_contains($branch, 'dev') => 'danger',
+        default => 'info',
+    };
+    return '<span class="label label-' . $color . '">' . htmlspecialchars($branch !== '' ? $branch : 'N/A') . '</span>';
+};
+$_labelBranchMon = $_branchLabel($_branchMonitoring);
+$_labelBranchSSHM = $_branchLabel($_branchSSHManager);
 
 ?>
 
