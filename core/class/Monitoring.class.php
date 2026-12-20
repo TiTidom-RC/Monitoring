@@ -3243,11 +3243,11 @@ class Monitoring extends eqLogic {
 				log::add('Monitoring', 'error', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' ReturnCode :: ' . $returnCode_srv);
 				$cmdResult_srv = '';
 			}
-			if (!empty($cmdResult_srv)) {
-			$cmdResult_srv = trim($cmdResult_srv);
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . str_replace("\r\n", "\\r\\n", $_cmd));
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Result :: ' . $cmdResult_srv);
-		}
+			$cmdResult_srv = trim((string) $cmdResult_srv);
+			if ($cmdResult_srv !== '') {
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . str_replace("\r\n", "\\r\\n", $_cmd));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Result :: ' . $cmdResult_srv);
+			}
 
 		// Temporisation entre les commandes pour éviter la surcharge CPU
 		if ($cmd_delay > 0.0) {
@@ -3261,20 +3261,21 @@ class Monitoring extends eqLogic {
 		return $cmdResult_srv;
 	}
 
-	public function execSSH(?string $hostId, string $cmd_ssh = '', string $cmdName_ssh = '', float $cmd_delay = 0.0) {
+	public function execSSH(?string $hostId, string $cmd_ssh = '', string $cmdName_ssh = '', float $cmd_delay = 0.0, bool $placeholders = false) {
 		$cmdResult_ssh = '';
 		try {
 			// Une commande par appel, son nom comme clé (repris dans le log de SSH Manager). Résultat : la sortie
 			// standard de la commande terminée ; vide après un délai dépassé, une connexion perdue ou une commande vide.
-			// Le code de retour n'est pas pris en compte.
-			$result = sshmanager::executeCmds((int) $hostId, [$cmdName_ssh => $cmd_ssh])[$cmdName_ssh];
+			// Le code de retour n'est pas pris en compte. $placeholders : mots-clés de l'hôte (#password#, #username#,
+			// #host#, #port#), réservés aux commandes saisies par l'utilisateur.
+			$result = sshmanager::executeCmds((int) $hostId, [$cmdName_ssh => $cmd_ssh], null, $placeholders)[$cmdName_ssh];
 			if ($result->status === sshmanager_commandStatus::Completed) {
 				$cmdResult_ssh = trim($result->output);
 			}
 			if ($result->errorOutput !== '') {
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Stderr :: ' . str_replace(["\r\n", "\n"], '\\n', trim($result->errorOutput)));
 			}
-			if (!empty($cmdResult_ssh)) {
+			if ($cmdResult_ssh !== '') {
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", $cmd_ssh));
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Result :: ' . $cmdResult_ssh);
 			}
@@ -3815,19 +3816,19 @@ class Monitoring extends eqLogic {
 
 					// Perso1 Command
 					$perso1_cmd = $this->getCmdPerso('perso1');
-					$perso1 = !empty($perso1_cmd) ? $this->execSSH($hostId, $perso1_cmd, 'Perso1', $cmd_delay) : '';
+					$perso1 = !empty($perso1_cmd) ? $this->execSSH($hostId, $perso1_cmd, 'Perso1', $cmd_delay, true) : '';
 
 					// Perso2 Command
 					$perso2_cmd = $this->getCmdPerso('perso2');
-					$perso2 = !empty($perso2_cmd) ? $this->execSSH($hostId, $perso2_cmd, 'Perso2', $cmd_delay) : '';
+					$perso2 = !empty($perso2_cmd) ? $this->execSSH($hostId, $perso2_cmd, 'Perso2', $cmd_delay, true) : '';
 
 					// Perso3 Command
 					$perso3_cmd = $this->getCmdPerso('perso3');
-					$perso3 = !empty($perso3_cmd) ? $this->execSSH($hostId, $perso3_cmd, 'Perso3', $cmd_delay) : '';
+					$perso3 = !empty($perso3_cmd) ? $this->execSSH($hostId, $perso3_cmd, 'Perso3', $cmd_delay, true) : '';
 
 					// Perso4 Command
 					$perso4_cmd = $this->getCmdPerso('perso4');
-					$perso4 = !empty($perso4_cmd) ? $this->execSSH($hostId, $perso4_cmd, 'Perso4', $cmd_delay) : '';
+					$perso4 = !empty($perso4_cmd) ? $this->execSSH($hostId, $perso4_cmd, 'Perso4', $cmd_delay, true) : '';
 
 					// Fermeture explicite de la connexion SSH
 					if (class_exists('sshmanager')) {
