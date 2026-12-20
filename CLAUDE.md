@@ -52,7 +52,7 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 - Chaînes traduisibles : `__('...', __FILE__)` en PHP, `{{...}}` dans les templates `desktop/php`. Rédiger en français uniquement.
 - JavaScript : vanilla JS, pas de jQuery, sauf pour les ponts imposés par Jeedom.
 
-## Documentation utilisateur (repo voisin `../Documentation`, branche `beta`)
+## Documentation utilisateur (repo voisin `../Documentation`)
 
 - Changelog stable : `../Documentation/fr_FR/Monitoring/changelog.md` ; beta : `../Documentation/fr_FR/Monitoring/beta/changelog.md` ; doc : `../Documentation/fr_FR/Monitoring/index.md`.
 - Format et ton : voir `../Documentation/CLAUDE.md`. Commits séparés de ceux de ce repo.
