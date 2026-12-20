@@ -133,22 +133,37 @@ class Monitoring extends eqLogic {
 		if (file_exists(jeedom::getTmpFolder(__CLASS__) . '/dependency')) {
 			$return['state'] = 'in_progress';
 		} else {
-			try {
-				$_plugin = plugin::byId('sshmanager');
-				if (!$_plugin->isActive()) {
-					log::add($_logName, 'error', __('[DEP-INFO] Le plugin SSHManager n\'est pas activé !', __FILE__));
-					$return['state'] = 'nok';
-				} else {
-					log::add($_logName, 'info', __('[DEP-INFO] Vérification des dépendances :: OK', __FILE__));
-					$return['state'] = 'ok';
-				}
-			} catch (Exception $e) {
-				log::add($_logName, 'debug', '[DEP-INFO] ' . $e->getMessage());
-				log::add($_logName, 'error', __('[DEP-INFO] Le plugin SSHManager n\'est pas installé !', __FILE__));
+			$missing = self::sshManagerMissing();
+			if ($missing !== null) {
+				log::add($_logName, 'error', '[DEP-INFO] ' . $missing);
 				$return['state'] = 'nok';
+			} else {
+				log::add($_logName, 'info', __('[DEP-INFO] Vérification des dépendances :: OK', __FILE__));
+				$return['state'] = 'ok';
 			}
 		}
 		return $return;
+	}
+
+	/**
+	 * SSH Manager 2.0 installé et activé, nécessaire aux équipements distants.
+	 *
+	 * @return string|null motif traduit s'il manque (absent, non activé, version antérieure à la 2.0), sinon null
+	 */
+	public static function sshManagerMissing(): ?string {
+		try {
+			$plugin = plugin::byId('sshmanager');
+		} catch (\Throwable) {
+			return __('Le plugin SSH Manager n\'est pas installé', __FILE__);
+		}
+		if (!$plugin->isActive()) {
+			return __('Le plugin SSH Manager n\'est pas activé', __FILE__);
+		}
+		// Version des méthodes publiques de SSH Manager (contrat), absente avant la 2.0
+		if (!class_exists('sshmanager') || !defined('sshmanager::VERSION') || sshmanager::VERSION < 2) {
+			return sprintf(__('SSH Manager 2.0 minimum est nécessaire (version installée : %s)', __FILE__), config::byKey('pluginVersion', 'sshmanager', 'N/A'));
+		}
+		return null;
 	}
 
 	public static function pull() {
@@ -3218,12 +3233,8 @@ class Monitoring extends eqLogic {
 		$hostId = $this->getConfiguration('SSHHostId');
 		$cnx_ssh = '';
 	
-		if (class_exists('sshmanager')) {
-			// SSH Manager 2.0 minimum : méthodes et résultats de son contrat (sshmanager::VERSION n'existe pas avant).
-			if (!defined('sshmanager::VERSION') || sshmanager::VERSION < 2) {
-				log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection :: SSH Manager 2.0 minimum requis (version installée : ' . config::byKey('pluginVersion', 'sshmanager', 'N/A') . ')');
-				return ['KO', $hostId];
-			}
+		$missing = self::sshManagerMissing();
+		if ($missing === null) {
 			try {
 				// Échec : exception, déjà journalisée par SSH Manager.
 				sshmanager::checkConnection((int) $hostId);
@@ -3235,7 +3246,7 @@ class Monitoring extends eqLogic {
 			}
 			return [$cnx_ssh, $hostId];
 		} else {
-			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection :: Class SSHManager not found');
+			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection :: ' . $missing);
 			return ['KO', $hostId];
 		}
 	}
