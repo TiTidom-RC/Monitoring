@@ -212,6 +212,9 @@
 			 * @param {object} fallback - Fallback value if parsing fails
 			 * @returns {object} Parsed object or fallback
 			 */
+			// Texte relu dans un attribut data-* (décodé par le navigateur) puis remis dans du HTML : caractères spéciaux échappés
+			const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c])
+
 			const safeJSONParse = (jsonString, fallback = { min: '-', avg: '-', max: '-' }) => {
 				if (!jsonString || jsonString === 'undefined' || jsonString === '') return fallback
 				try {
@@ -661,7 +664,7 @@
 					const el = widgetRoot.querySelector(`#${persoId}_unite#id#`)
 					if (!el) return
 
-					const value = dataset.persoValue
+					const value = escapeHtml(dataset.persoValue)
 					if (value === '') {
 						el.innerHTML = '<span></span>'
 						return
@@ -671,14 +674,14 @@
 					const low = parseFloat(dataset.persoLow)
 					const high = parseFloat(dataset.persoHigh)
 					const history = safeJSONParse(dataset.persoHistory)
-					const title = `Stats : ${dataset.persoName}<br>Min: ${history.min} | Moy : ${history.avg} | Max : ${history.max}`
+					const title = `Stats : ${escapeHtml(dataset.persoName)}<br>Min: ${history.min} | Moy : ${history.avg} | Max : ${history.max}`
 					const color = getColorStyle(val, low, high, false)
 				// Construire l'icône HTML à partir de la classe CSS (arrow-up, arrow-down, minus)
 				const tendanceStr = (dataset.persoTendance && dataset.persoTendance !== '' && !dataset.persoTendance.startsWith('#')) 
 					? ` <i style='color: var(--al-info-color) !important;' class='fas fa-${dataset.persoTendance}'></i>` 
 					: ''
 
-				el.innerHTML = `<span title="${title}" data-cmd_id="${dataset.persoCmdId}" class="value history cursor tooltips"${color}>${value}</span><span>${dataset.persoUnite}</span>${tendanceStr}`
+				el.innerHTML = `<span title="${title}" data-cmd_id="${dataset.persoCmdId}" class="value history cursor tooltips"${color}>${value}</span><span>${escapeHtml(dataset.persoUnite)}</span>${tendanceStr}`
 				} catch (e) {
 					console.error('[Monitoring] Error in initPerso for', container.dataset?.persoId || 'unknown', ':', e)
 				}

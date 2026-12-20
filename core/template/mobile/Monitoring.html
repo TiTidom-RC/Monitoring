@@ -201,6 +201,9 @@
 			 * @param {boolean} reversed - If true, higher values are better (green)
 			 * @returns {string} Inline style string for color
 			 */
+			// Texte relu dans un attribut data-* (décodé par le navigateur) puis remis dans du HTML : caractères spéciaux échappés
+			const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c])
+
 			const getColorStyle = (val, low, high, reversed) => {
 				if (reversed === void 0) reversed = false
 				if (reversed) {
@@ -565,7 +568,7 @@
 					const persoEl = widgetRoot.querySelector('#' + persoId + '_unite#id#')
 					if (!persoEl) return
 
-					const value = dataset.persoValue
+					const value = escapeHtml(dataset.persoValue)
 					if (value === '') {
 						persoEl.innerHTML = '<span></span>'
 						return
@@ -581,9 +584,9 @@
 					: ''
 
 					if (color) {
-					persoEl.innerHTML = `<span class="state"${color}>${value}</span><span>${dataset.persoUnite}</span>${tendanceStr}`
+					persoEl.innerHTML = `<span class="state"${color}>${value}</span><span>${escapeHtml(dataset.persoUnite)}</span>${tendanceStr}`
 				} else {
-					persoEl.innerHTML = `<span>${value}</span><span>${dataset.persoUnite}</span>${tendanceStr}`
+					persoEl.innerHTML = `<span>${value}</span><span>${escapeHtml(dataset.persoUnite)}</span>${tendanceStr}`
 					}
 				} catch (e) {
 					console.error('[Monitoring] Error in initPerso for', container.dataset?.persoId || 'unknown', ':', e)

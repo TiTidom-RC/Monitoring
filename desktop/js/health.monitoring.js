@@ -62,7 +62,7 @@ const loadHealthData = () => {
     error: (error) => {
       const tbody = document.querySelector(SELECTORS.TABLE_BODY)
       if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="14" class="text-center text-danger"><i class="fas fa-exclamation-triangle"></i> ${error.message}</td></tr>`
+        tbody.innerHTML = `<tr><td colspan="14" class="text-center text-danger"><i class="fas fa-exclamation-triangle"></i> ${escapeHtml(error.message)}</td></tr>`
       }
     },
     success: (data) => {
@@ -114,19 +114,19 @@ const displayHealthData = (healthData) => {
     
     return `
       <tr>
-        <td data-search="${eqLogic.name}"><span><a href="index.php?v=d&p=Monitoring&m=Monitoring&id=${eqLogic.id}" target="_blank">${eqLogic.name}</a></span></td>
+        <td data-search="${escapeHtml(eqLogic.name)}"><span><a href="index.php?v=d&p=Monitoring&m=Monitoring&id=${eqLogic.id}" target="_blank">${escapeHtml(eqLogic.name)}</a></span></td>
         <td style="text-align:center;" data-search="${isActive ? 'actif' : 'inactif'}" data-type="status"><span>${isActive ? '<i class="fas fa-check text-success"></i>' : '<i class="fas fa-times text-danger"></i>'}</span></td>
         <td style="text-align:center;" data-search="${isVisible ? 'visible' : 'invisible'}" data-type="status"><span>${isVisible ? '<i class="fas fa-eye text-success"></i>' : '<i class="fas fa-eye-slash text-muted"></i>'}</span></td>
-        <td style="text-align:center;" data-search="${eqLogic.type} ${eqLogic.type === 'local' ? 'Local' : eqLogic.type === 'distant' ? 'Distant' : 'Non configuré'}"><span>${typeLabel}</span></td>
-        <td data-search="${eqLogic.sshHostName || ''}"><span>${eqLogic.sshHostName || '<span class="text-muted">-</span>'}</span></td>
+        <td style="text-align:center;" data-search="${escapeHtml(eqLogic.type)} ${eqLogic.type === 'local' ? 'Local' : eqLogic.type === 'distant' ? 'Distant' : 'Non configuré'}"><span>${typeLabel}</span></td>
+        <td data-search="${escapeHtml(eqLogic.sshHostName)}"><span>${eqLogic.sshHostName ? escapeHtml(eqLogic.sshHostName) : '<span class="text-muted">-</span>'}</span></td>
         <td style="text-align:center;" data-search="${sshStatusSearch}" data-type="status"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.sshStatus?.id || ''}" data-eq-id="${eqLogic.id}" data-cmd-type="ssh" title="${formatTooltip('SSH Status', eqLogic.commands?.sshStatus)}">${formatCmdValue(eqLogic.commands?.sshStatus, 'ssh')}</span></td>
-        <td style="text-align:center;" data-search="${cronStatusSearch}" data-type="status"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.cronStatus?.id || ''}" data-eq-id="${eqLogic.id}" data-cmd-type="cron" data-eq-type="${eqLogic.type}" data-cron-custom="${cronCustomValue}" title="${formatTooltip('Cron Status', eqLogic.commands?.cronStatus)}">${formatCmdValue(eqLogic.commands?.cronStatus, 'cron', eqLogic.type, cronCustomData)}</span></td>
-        <td data-search="${eqLogic.commands?.uptime?.value || ''}"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.uptime?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Uptime', eqLogic.commands?.uptime)}" data-value="${eqLogic.commands?.uptime?.value || ''}">${formatCmdValue(eqLogic.commands?.uptime)}</span></td>
-        <td data-search="${eqLogic.commands?.loadAvg1?.value || ''}"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.loadAvg1?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Charge 1min', eqLogic.commands?.loadAvg1)}" data-value="${eqLogic.commands?.loadAvg1?.value || ''}">${formatCmdValue(eqLogic.commands?.loadAvg1)}</span></td>
-        <td data-search="${eqLogic.commands?.loadAvg5?.value || ''}"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.loadAvg5?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Charge 5min', eqLogic.commands?.loadAvg5)}" data-value="${eqLogic.commands?.loadAvg5?.value || ''}">${formatCmdValue(eqLogic.commands?.loadAvg5)}</span></td>
-        <td data-search="${eqLogic.commands?.loadAvg15?.value || ''}" ><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.loadAvg15?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Charge 15min', eqLogic.commands?.loadAvg15)}" data-value="${eqLogic.commands?.loadAvg15?.value || ''}">${formatCmdValue(eqLogic.commands?.loadAvg15)}</span></td>
-        <td data-search="${eqLogic.commands?.ip?.value || ''}"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.ip?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Adresse IP', eqLogic.commands?.ip)}" data-value="${eqLogic.commands?.ip?.value || ''}">${formatCmdValue(eqLogic.commands?.ip)}</span></td>
-        <td class="lastComm" data-eq-id="${eqLogic.id}" data-eq-type="${eqLogic.type}" data-search=""><span>${formatDate(eqLogic.lastRefresh, eqLogic.type)}</span></td>
+        <td style="text-align:center;" data-search="${cronStatusSearch}" data-type="status"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.cronStatus?.id || ''}" data-eq-id="${eqLogic.id}" data-cmd-type="cron" data-eq-type="${escapeHtml(eqLogic.type)}" data-cron-custom="${cronCustomValue}" title="${formatTooltip('Cron Status', eqLogic.commands?.cronStatus)}">${formatCmdValue(eqLogic.commands?.cronStatus, 'cron', eqLogic.type, cronCustomData)}</span></td>
+        <td data-search="${escapeHtml(eqLogic.commands?.uptime?.value)}"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.uptime?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Uptime', eqLogic.commands?.uptime)}" data-value="${escapeHtml(eqLogic.commands?.uptime?.value)}">${formatCmdValue(eqLogic.commands?.uptime)}</span></td>
+        <td data-search="${escapeHtml(eqLogic.commands?.loadAvg1?.value)}"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.loadAvg1?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Charge 1min', eqLogic.commands?.loadAvg1)}" data-value="${escapeHtml(eqLogic.commands?.loadAvg1?.value)}">${formatCmdValue(eqLogic.commands?.loadAvg1)}</span></td>
+        <td data-search="${escapeHtml(eqLogic.commands?.loadAvg5?.value)}"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.loadAvg5?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Charge 5min', eqLogic.commands?.loadAvg5)}" data-value="${escapeHtml(eqLogic.commands?.loadAvg5?.value)}">${formatCmdValue(eqLogic.commands?.loadAvg5)}</span></td>
+        <td data-search="${escapeHtml(eqLogic.commands?.loadAvg15?.value)}" ><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.loadAvg15?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Charge 15min', eqLogic.commands?.loadAvg15)}" data-value="${escapeHtml(eqLogic.commands?.loadAvg15?.value)}">${formatCmdValue(eqLogic.commands?.loadAvg15)}</span></td>
+        <td data-search="${escapeHtml(eqLogic.commands?.ip?.value)}"><span class="cmd tooltips" data-cmd_id="${eqLogic.commands?.ip?.id || ''}" data-eq-id="${eqLogic.id}" title="${formatTooltip('Adresse IP', eqLogic.commands?.ip)}" data-value="${escapeHtml(eqLogic.commands?.ip?.value)}">${formatCmdValue(eqLogic.commands?.ip)}</span></td>
+        <td class="lastComm" data-eq-id="${eqLogic.id}" data-eq-type="${escapeHtml(eqLogic.type)}" data-search=""><span>${formatDate(eqLogic.lastRefresh, eqLogic.type)}</span></td>
       </tr>
     `
   }).join('')
@@ -337,6 +337,13 @@ const displayHealthData = (healthData) => {
 // ========================================
 
 /**
+ * Échappe un texte reçu (données de la fenêtre, événements cmd::update) avant de l'insérer dans du HTML
+ * @param {*} text - Texte à afficher tel quel
+ * @returns {string} Texte échappé
+ */
+const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c])
+
+/**
  * Format tooltip with command dates
  * @param {string} label - Label for the command
  * @param {Object} cmdData - Command data object
@@ -405,12 +412,12 @@ const formatCmdValue = (cmdData, type = null, eqType = null, cronCustomData = nu
 
   // Format other special values
   if (value === 'OK' || value === 'Running') {
-    return `<span class="label label-success">${value}</span>`
+    return `<span class="label label-success">${escapeHtml(value)}</span>`
   } else if (value === 'KO' || value === 'Stopped') {
-    return `<span class="label label-danger">${value}</span>`
+    return `<span class="label label-danger">${escapeHtml(value)}</span>`
   }
 
-  return `${value}${unit ? ' ' + unit : ''}`
+  return `${escapeHtml(value)}${unit ? ' ' + escapeHtml(unit) : ''}`
 }
 
 /**

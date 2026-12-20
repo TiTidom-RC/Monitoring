@@ -2379,16 +2379,16 @@ class Monitoring extends eqLogic {
 							// Format des tooltips selon la version (dashboard ou mobile)
 							if ($version == 'mobile') {
 								// Format mobile : utilise || au lieu de <br>
-								$title_infos = 'Infos Réseau (' . $if_name . ') || Date valeur : #network_infos_' . $if_safe . '_value# || Date collecte : #network_infos_' . $if_safe . '_collect#';
+								$title_infos = 'Infos Réseau (' . self::widgetText($if_name) . ') || Date valeur : #network_infos_' . $if_safe . '_value# || Date collecte : #network_infos_' . $if_safe . '_collect#';
 								$title_network = 'Trafic Réseau (#network_name_' . $if_safe . '# / #network_ip_' . $if_safe . '#) || Date valeur : #network_' . $if_safe . '_value# || Date collecte : #network_' . $if_safe . '_collect#';
 							} else {
 								// Format dashboard : utilise <br><i>
-								$title_infos = 'Infos Réseau (' . $if_name . ')<br><i>Date de valeur : #network_infos_' . $if_safe . '_value#<br>Date de collecte : #network_infos_' . $if_safe . '_collect#</i>';
+								$title_infos = 'Infos Réseau (' . self::widgetText($if_name) . ')<br><i>Date de valeur : #network_infos_' . $if_safe . '_value#<br>Date de collecte : #network_infos_' . $if_safe . '_collect#</i>';
 								$title_network = 'Trafic Réseau (#network_name_' . $if_safe . '# / #network_ip_' . $if_safe . '#)<br><i>Date de valeur : #network_' . $if_safe . '_value#<br>Date de collecte : #network_' . $if_safe . '_collect#</i>';
 							}
 
 							$multi_network_html .= '
-								<!-- Carte réseau supplémentaire : ' . $if_name . ' -->
+								<!-- Carte réseau supplémentaire : ' . self::widgetText($if_name) . ' -->
 								<div class="tooltips" style="display: #network_infos_' . $if_safe . '_display#;">
 									<span title="' . $title_infos . '" style="width:15px;max-width:15px;max-height:15px;">#network_infos_' . $if_safe . '_icon#</span>
 									<span id="network_infos_' . $if_safe . '#id#"></span>
@@ -2694,6 +2694,20 @@ class Monitoring extends eqLogic {
 		return $icon;
 	}
 
+	/**
+	 * Texte inséré dans un template de widget, par liste blanche : lettres et chiffres de toutes les langues, espace et
+	 * « . , : ; % ( ) / + = @ _ - » gardés ; tout autre caractère devient une entité numérique (&#…;). Sûr dans le HTML,
+	 * un attribut, une chaîne ou un gabarit JavaScript, sans mot-clé du template ; affiché à l'identique (le navigateur
+	 * décode les entités). Une séquence UTF-8 invalide est remplacée par « ? ».
+	 */
+	public static function widgetText(mixed $value): string {
+		return preg_replace_callback(
+			'/[^\p{L}\p{M}\p{N} .,:;%()\/+=@_-]/u',
+			fn(array $m) => '&#' . mb_ord($m[0], 'UTF-8') . ';',
+			mb_scrub((string) $value, 'UTF-8')
+		) ?? '';
+	}
+
 	public function getCmdReplace(string $cmdName, array $cmdOptions, array &$replace) {
 		$cmd = $this->getCmd(null, $cmdName);
 		$isCmdObject = is_object($cmd);
@@ -2701,7 +2715,7 @@ class Monitoring extends eqLogic {
 
 		$optionActions = [
 			'exec' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace) {
-				$replace[$cmdNamePrefix . '#'] = $isCmdObject ? $cmd->execCmd() : '';
+				$replace[$cmdNamePrefix . '#'] = $isCmdObject ? self::widgetText($cmd->execCmd()) : '';
 			},
 			'id' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace) {
 				$replace[$cmdNamePrefix . '_id#'] = $isCmdObject ? $cmd->getId() : '';
@@ -2725,10 +2739,10 @@ class Monitoring extends eqLogic {
 				$replace[$cmdNamePrefix . '_custom#'] = $this->getConfiguration('pull_use_custom', '0');
 			},
 			'name' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace) {
-				$replace[$cmdNamePrefix . '_name#'] = $isCmdObject ? $cmd->getName() : '';
+				$replace[$cmdNamePrefix . '_name#'] = $isCmdObject ? self::widgetText($cmd->getName()) : '';
 			},
 			'unite' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace, $cmdName) {
-				$replace[$cmdNamePrefix . '_unite#'] = $isCmdObject ? $cmd->getUnite() : '';
+				$replace[$cmdNamePrefix . '_unite#'] = $isCmdObject ? self::widgetText($cmd->getUnite()) : '';
 			},
 			'colorlow' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace, $cmdName) {
 				$replace[$cmdNamePrefix . '_colorlow#'] = $isCmdObject ? $cmd->getConfiguration($cmdName . '_colorlow') : '';
