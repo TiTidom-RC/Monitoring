@@ -146,7 +146,7 @@ const displayHealthData = (healthData) => {
   })
 
   // Initialize Jeedom tooltips with HTML support
-  initTooltips()
+  jeedomUtils.initTooltips()
   
   // Initialize DataTables for sorting only (no search)
   jeedomUtils.initDataTables('#healthMonitoringContainer', false, false, [{ select: 0, sort: "asc" }])
