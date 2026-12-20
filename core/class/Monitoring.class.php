@@ -20,6 +20,8 @@
 require_once __DIR__  . '/../../../../core/php/core.inc.php';
 
 class Monitoring extends eqLogic {
+	/** @var array<int|string, true> équipements dont le délai invalide a déjà été signalé (localTimeout) */
+	private static array $_invalidTimeoutLogged = [];
 
 	public function decrypt() {
 		$this->setConfiguration('user', utils::decrypt($this->getConfiguration('user')));
@@ -150,6 +152,94 @@ class Monitoring extends eqLogic {
 	 *
 	 * @return string|null motif traduit s'il manque (absent, non activé, version antérieure à la 2.0), sinon null
 	 */
+	/**
+	 * Délai des commandes locales (« Timeout SRV ») : un nombre entier de secondes, 0 ou plus (0 : sans délai), ou vide
+	 * (30 s par défaut). Valeur insérée dans chaque commande locale.
+	 *
+	 * @return string|null motif du refus, null si la valeur est valide
+	 */
+	public static function invalidTimeout(int|string $value): ?string {
+		if ($value === '' || (is_int($value) ? $value >= 0 : preg_match('/^\d+$/', $value) === 1)) {
+			return null;
+		}
+		return sprintf(__('Timeout SRV invalide (%s) : un nombre entier de secondes, 0 ou plus, est attendu', __FILE__), $value);
+	}
+
+	/**
+	 * Nom d'une carte réseau : 1 à 15 caractères (longueur maximale sous Linux et FreeBSD) parmi lettres, chiffres,
+	 * « _ », « . », « @ » et « - ». Nom inséré dans les commandes de relevé.
+	 *
+	 * @return string|null motif du refus, null si le nom est valide
+	 */
+	public static function invalidInterfaceName(string $name): ?string {
+		if (preg_match('/^[A-Za-z0-9_.@-]{1,15}$/', $name) === 1) {
+			return null;
+		}
+		return sprintf(__('Nom de carte réseau invalide (%s) : 1 à 15 caractères parmi lettres, chiffres, _ . @ -', __FILE__), $name);
+	}
+
+	/**
+	 * Refuse la sauvegarde d'un délai ou d'un nom de carte réseau invalide.
+	 */
+	public function preSave() {
+		$errors = [self::invalidTimeout($this->getConfiguration('timeoutsrv', ''))];
+		$networkCard = trim($this->getConfiguration('cartereseauautre', ''));
+		if ($networkCard !== '') {
+			$errors[] = self::invalidInterfaceName($networkCard);
+		}
+		foreach (self::interfaceNames($this->getConfiguration('multi_if_list', '')) as $name) {
+			$errors[] = self::invalidInterfaceName($name);
+		}
+		$errors = array_values(array_filter($errors));
+		if (!empty($errors)) {
+			throw new Exception(implode('<br>', $errors));
+		}
+	}
+
+	/**
+	 * Retire un délai ou un nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde (mise à jour du
+	 * plugin) ; chaque valeur retirée est journalisée.
+	 *
+	 * @return bool true si la configuration a changé (à sauvegarder)
+	 */
+	public function removeInvalidSettings(): bool {
+		$changed = false;
+		$timeout = $this->getConfiguration('timeoutsrv', '');
+		if (self::invalidTimeout($timeout) !== null) {
+			$this->setConfiguration('timeoutsrv', '');
+			log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidTimeout($timeout) . ' : valeur retirée (30 s par défaut)');
+			$changed = true;
+		}
+		$networkCard = trim($this->getConfiguration('cartereseauautre', ''));
+		if ($networkCard !== '' && self::invalidInterfaceName($networkCard) !== null) {
+			$this->setConfiguration('cartereseauautre', '');
+			if ($this->getConfiguration('cartereseau') == 'netautre') {
+				$this->setConfiguration('cartereseau', 'netauto');
+			}
+			log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidInterfaceName($networkCard) . ' : valeur retirée (carte réseau détectée automatiquement)');
+			$changed = true;
+		}
+		$names = self::interfaceNames($this->getConfiguration('multi_if_list', ''));
+		$validNames = array_values(array_filter($names, fn(string $name) => self::invalidInterfaceName($name) === null));
+		if (count($validNames) !== count($names)) {
+			foreach (array_diff($names, $validNames) as $name) {
+				log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidInterfaceName($name) . ' : retiré des cartes réseau supplémentaires');
+			}
+			$this->setConfiguration('multi_if_list', implode(', ', $validNames));
+			$changed = true;
+		}
+		return $changed;
+	}
+
+	/**
+	 * Noms des cartes réseau supplémentaires, séparés par des virgules.
+	 *
+	 * @return list<string>
+	 */
+	private static function interfaceNames(string $list): array {
+		return array_values(array_filter(array_map('trim', explode(',', $list)), fn(string $name) => $name !== ''));
+	}
+
 	public static function sshManagerMissing(): ?string {
 		try {
 			$plugin = plugin::byId('sshmanager');
@@ -3271,8 +3361,25 @@ class Monitoring extends eqLogic {
 		}
 	}
 
+	/**
+	 * Délai des commandes locales en secondes (0 : sans délai). Une valeur invalide enregistrée est ignorée : 30 s par
+	 * défaut, signalé une fois par équipement.
+	 */
+	private function localTimeout(): int {
+		$timeout = $this->getConfiguration('timeoutsrv', 30);
+		$error = self::invalidTimeout($timeout);
+		if ($error === null) {
+			return (int) $timeout;
+		}
+		if (!isset(self::$_invalidTimeoutLogged[$this->getId()])) {
+			self::$_invalidTimeoutLogged[$this->getId()] = true;
+			log::add('Monitoring', 'warning', '[' . $this->getName() . '][LOCAL-EXEC] ' . $error . ' : 30 s utilisées');
+		}
+		return 30;
+	}
+
 	public function execSRV(string $cmd_srv = '', string $cmdName_srv = '', bool $timeout_srv = true, float $cmd_delay = 0.0) {
-		$conf_timeoutSrv = $this->getConfiguration('timeoutsrv', 30);
+		$conf_timeoutSrv = $this->localTimeout();
 		$cmdResult_srv = '';
 		
 		$_cmd = trim($cmd_srv);
@@ -3737,6 +3844,11 @@ class Monitoring extends eqLogic {
 					$network_cards = array_map('trim', explode(',', $multi_if_list));
 					foreach ($network_cards as $if_name) {
 						if (!empty($if_name)) {
+							$if_error = self::invalidInterfaceName($if_name);
+							if ($if_error !== null) {
+								log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $if_error . ' : carte non relevée');
+								continue;
+							}
 							$if_safe = preg_replace('/[^a-zA-Z0-9]/', '_', $if_name);
 							$cartesreseau_multi[$if_safe] = $if_name;
 						}
@@ -3764,6 +3876,10 @@ class Monitoring extends eqLogic {
 					}
 
 					$cartereseau = $this->getNetworkCard($this->getConfiguration('cartereseau'), 'remote', $hostId, $archKey);
+					$cartereseauError = $cartereseau !== '' ? self::invalidInterfaceName($cartereseau) : null;
+					if ($cartereseauError !== null) {
+						log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $cartereseauError . ' : carte non relevée');
+					}
 					$commands = $this->getCommands($archKey, $archSubKey, $cartereseau, $cartesreseau_multi, 'remote');
 
 					$ARMv = (empty($ARMv) && isset($commands['ARMv'])) ? ($commands['ARMv'][0] === 'cmd' ? $this->execSSH($hostId, $commands['ARMv'][1], 'ARMv', $cmd_delay) : $commands['ARMv'][1]) : $ARMv;
@@ -3786,8 +3902,8 @@ class Monitoring extends eqLogic {
 					// Récupération des infos HDD
 					extract($this->getHDD($commands['hdd'], $equipement, 'remote', $hostId, $cmd_delay));
 
-					$network_value = $this->execSSH($hostId, $commands['network'], 'ReseauRXTX', $cmd_delay);
-					$network_ip_value = $this->execSSH($hostId, $commands['network_ip'], 'ReseauIP', $cmd_delay);
+					$network_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network'], 'ReseauRXTX', $cmd_delay) : '';
+					$network_ip_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network_ip'], 'ReseauIP', $cmd_delay) : '';
 					
 					// Récupération des informations des cartes réseau supplémentaires (mode distant)
 					$multi_if_values = [];
@@ -3902,6 +4018,10 @@ class Monitoring extends eqLogic {
 				}
 
 				$cartereseau = $this->getNetworkCard($this->getConfiguration('cartereseau'), 'local');
+				$cartereseauError = $cartereseau !== '' ? self::invalidInterfaceName($cartereseau) : null;
+				if ($cartereseauError !== null) {
+					log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $cartereseauError . ' : carte non relevée');
+				}
 				$commands = $this->getCommands($archKey, $archSubKey, $cartereseau, $cartesreseau_multi, 'local');
 
 				$ARMv = (empty($ARMv) && isset($commands['ARMv'])) ? ($commands['ARMv'][0] === 'cmd' ? $this->execSRV($commands['ARMv'][1], 'ARMv', true, $cmd_delay) : $commands['ARMv'][1]) : $ARMv;
@@ -3913,8 +4033,8 @@ class Monitoring extends eqLogic {
 				$load_avg_value = $this->execSRV($commands['load_avg'], 'LoadAverage', true, $cmd_delay);
 				$memory_value = $this->execSRV($commands['memory'], 'Memory', true, $cmd_delay);
 				$swap_value = $this->execSRV($commands['swap'], 'Swap', true, $cmd_delay);
-				$network_value = $this->execSRV($commands['network'], 'ReseauRXTX', true, $cmd_delay);
-				$network_ip_value = $this->execSRV($commands['network_ip'], 'ReseauIP', true, $cmd_delay);
+				$network_value = $cartereseauError === null ? $this->execSRV($commands['network'], 'ReseauRXTX', true, $cmd_delay) : '';
+				$network_ip_value = $cartereseauError === null ? $this->execSRV($commands['network_ip'], 'ReseauIP', true, $cmd_delay) : '';
 				
 				// Récupération des informations des cartes réseau supplémentaires (mode local)
 				$multi_if_values = [];

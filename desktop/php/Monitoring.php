@@ -206,7 +206,7 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
                                             <sup><i class="fas fa-question-circle tooltips" title="{{Durée maximale (en secondes) avant expiration d'une commande exécutée en local (par défaut : 30s)}}"></i></sup>
                                         </label>
                                         <div class="col-md-6">
-                                            <input class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="timeoutsrv" type="text" placeholder="{{Saisir le timeout SRV}}" />
+                                            <input class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="timeoutsrv" type="number" min="0" step="1" placeholder="{{Saisir le timeout SRV}}" />
                                         </div>
                                     </div>
                                 </div>

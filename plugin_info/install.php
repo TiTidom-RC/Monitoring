@@ -129,6 +129,12 @@ function Monitoring_update() {
     }
 
     foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
+        // Délai ou nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde : retiré (sinon la
+        // sauvegarde serait refusée)
+        if ($Monitoring->removeInvalidSettings()) {
+            $Monitoring->save();
+        }
+
         // Init Pull Use Custom
         if ($Monitoring->getConfiguration('pull_use_custom') == '') {
             $Monitoring->setConfiguration('pull_use_custom', '0');
