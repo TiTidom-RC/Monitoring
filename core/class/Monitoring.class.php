@@ -2190,49 +2190,23 @@ class Monitoring extends eqLogic {
 			}
 		}
 		
-		// Synology
+		// Synology : volumes affichés selon leur option
 		if ($this->getConfiguration('synology') == '1') {
-			// Arrays of Synology commands to add if the corresponding option is enabled
-			$syno_hddv2_array = array(
-				'syno_hddv2' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddv2_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			$syno_hddv3_array = array(
-				'syno_hddv3' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddv3_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			$syno_hddv4_array = array(
-				'syno_hddv4' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddv4_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			$syno_hddusb_array = array(
-				'syno_hddusb' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddusb_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			$syno_hddesata_array = array(
-				'syno_hddesata' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddesata_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			// Add the selected Synology command arrays to the main command list
-			if ($this->getConfiguration('synologyv2') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddv2_array);
-			}
-			if ($this->getConfiguration('synologyv3') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddv3_array);
-			}
-			if ($this->getConfiguration('synologyv4') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddv4_array);
-			}
-			if ($this->getConfiguration('synologyusb') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddusb_array);
-			}
-			if ($this->getConfiguration('synologyesata') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddesata_array);
+			$syno_options = [
+				'synologyv2' => 'syno_hddv2',
+				'synologyv3' => 'syno_hddv3',
+				'synologyv4' => 'syno_hddv4',
+				'synologyusb' => 'syno_hddusb',
+				'synologyesata' => 'syno_hddesata',
+			];
+			foreach ($syno_options as $option => $cmdName) {
+				if ($this->getConfiguration($option) == '1') {
+					$cmdToReplace[$cmdName] = ['icon', 'exec', 'id', 'display', 'collect', 'value', 'name'];
+					$cmdToReplace[$cmdName . '_free_percent'] = ['exec', 'id', 'colorlow', 'colorhigh', 'stats'];
+				} else {
+					// Option décochée : ligne cachée dans le HTML, sans dépendre du script du widget (qui s'arrête en SSH KO).
+					$replace['#' . $cmdName . '_display#'] = 'none';
+				}
 			}
 		}
 
