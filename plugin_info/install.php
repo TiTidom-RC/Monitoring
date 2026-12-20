@@ -224,7 +224,7 @@ function Monitoring_update() {
         }
         log::add('Monitoring', 'debug', '[CLEANUP] ' . $cleanupSummary);
     } catch (Exception $e) {
-        log::add('Monitoring', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . $e->getMessage());
+        log::add('Monitoring', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . Monitoring::maskSecrets($e->getMessage()));
     }
 }
 

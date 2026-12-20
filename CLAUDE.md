@@ -44,6 +44,15 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 
   PHP 8.4 ne signale pas une syntaxe 8.3+ incompatible avec 8.2 : ce contrôle-là relève de la règle ci-dessus et de la CI.
 
+## Tests
+
+- PHP : PHPUnit 13 (installé globalement dans la Debian WSL), depuis la racine du dépôt : `wsl -d Debian -- bash tests/run.sh`. Les tests chargent la **vraie classe de SSH Manager** depuis le dépôt voisin `../SSH-Manager` (ou `SSHMANAGER_DIR`), avec son faux Core (`tests/Support/JeedomCore.php`). Ajouter ou adapter les tests de `tests/` avec chaque nouvelle fonction ou correctif.
+
+## Secrets dans les logs
+
+- Les logs sont partagés pour le support : `Monitoring::maskSecrets()` masque les identifiants d'une URL, les jetons `Bearer` et la valeur des clés sensibles (clé API, token, mot de passe). Tout message d'exception écrit dans le log ou dans un message passe par elle, ainsi que les commandes exécutées et leurs résultats (`execSRV`, `execSSH`). Une nouvelle donnée sensible s'ajoute à ses règles, avec un cas dans `tests/Unit/MaskSecretsTest.php`.
+- En mode distant, une commande personnalisée utilise les mots-clés de l'hôte (`#password#`, `#username#`, `#host#`, `#port#`) : la commande journalisée garde le mot-clé, SSH Manager le remplace à l'envoi.
+
 ## Conventions de code
 
 - Code en anglais et camelCase ; snake_case hérité du Core toléré (`deamon_start`, `dependancy_info`…). Commentaires, logs et labels UI en français.

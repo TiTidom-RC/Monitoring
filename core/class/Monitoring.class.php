@@ -97,7 +97,7 @@ class Monitoring extends eqLogic {
 						message::add('Monitoring', __('Equipement Distant :: ', __FILE__) . $eqLogic->getName() . ' :: Migration OK', 'migration');
 						log::add('Monitoring', 'info', __('[MIGRATION] Equipement Distant :: ', __FILE__) . $eqLogic->getName() . ' :: Migration OK');
 					} catch (Exception $e) {
-						log::add('Monitoring', 'error', __('[MIGRATION] Erreur lors de la migration de l\'équipement :: ', __FILE__) . $eqLogic->getName() . ' :: ' . $e->getMessage());
+						log::add('Monitoring', 'error', __('[MIGRATION] Erreur lors de la migration de l\'équipement :: ', __FILE__) . $eqLogic->getName() . ' :: ' . self::maskSecrets($e->getMessage()));
 					}
 				}
 			}
@@ -119,7 +119,7 @@ class Monitoring extends eqLogic {
 				log::add($_logName, 'debug', __('[DEP-INSTALL] Résultat des dépendances :: ', __FILE__) . $result);
 			}
 		} catch (Exception $e) {
-			log::add($_logName, 'error', __('[DEP-INSTALL] Erreur lors de l\'installation des dépendances :: ', __FILE__) . $e->getMessage());
+			log::add($_logName, 'error', __('[DEP-INSTALL] Erreur lors de l\'installation des dépendances :: ', __FILE__) . self::maskSecrets($e->getMessage()));
 		}
         return array('log' => log::getPathToLog($_logName));
     }
@@ -2354,7 +2354,7 @@ class Monitoring extends eqLogic {
 			$pluginBranch = $_updateMonitoring->getConfiguration('version', 'N/A') . ' (' . $_updateMonitoring->getSource() . ')';
 		}
 		catch (\Exception $e) {
-			log::add('Monitoring', 'warning', '[BRANCH] Get ERROR :: ' . $e->getMessage());
+			log::add('Monitoring', 'warning', '[BRANCH] Get ERROR :: ' . self::maskSecrets($e->getMessage()));
 		}
 		log::add('Monitoring', 'info', '[BRANCH] PluginBranch :: ' . $pluginBranch);
         return $pluginBranch;
@@ -2377,7 +2377,7 @@ class Monitoring extends eqLogic {
 			}
 		}
 		catch (\Exception $e) {
-			log::add('Monitoring', 'warning', '[VERSION] Get ERROR :: ' . $e->getMessage());
+			log::add('Monitoring', 'warning', '[VERSION] Get ERROR :: ' . self::maskSecrets($e->getMessage()));
 		}
 		log::add('Monitoring', 'info', '[VERSION] PluginVersion :: ' . $pluginVersion);
         return $pluginVersion;
@@ -2538,7 +2538,7 @@ class Monitoring extends eqLogic {
 				$cmd->save();
 			}
 		} catch (Exception $e) {
-			log::add('Monitoring', 'error', '[' . $this->getName() . '][getStats] ' . $e->getMessage());
+			log::add('Monitoring', 'error', '[' . $this->getName() . '][getStats] ' . self::maskSecrets($e->getMessage()));
 		}
 		return $tendanceEntry;
 	}
@@ -3241,7 +3241,7 @@ class Monitoring extends eqLogic {
 				$cnx_ssh = 'OK';
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] Connection :: ' . $cnx_ssh);
 			} catch (Exception $e) {
-				log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection Exception :: '. $e->getMessage());
+				log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection Exception :: '. self::maskSecrets($e->getMessage()));
 				$cnx_ssh = 'KO';
 			}
 			return [$cnx_ssh, $hostId];
@@ -3270,14 +3270,14 @@ class Monitoring extends eqLogic {
 	
 			$cmdResult_srv = exec($_cmd, $output_srv, $returnCode_srv);
 			if ($returnCode_srv !== 0) {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . str_replace("\r\n", "\\r\\n", $_cmd));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $_cmd)));
 				log::add('Monitoring', 'error', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' ReturnCode :: ' . $returnCode_srv);
 				$cmdResult_srv = '';
 			}
 			$cmdResult_srv = trim((string) $cmdResult_srv);
 			if ($cmdResult_srv !== '') {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . str_replace("\r\n", "\\r\\n", $_cmd));
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Result :: ' . $cmdResult_srv);
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $_cmd)));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Result :: ' . self::maskSecrets($cmdResult_srv));
 			}
 
 		// Temporisation entre les commandes pour éviter la surcharge CPU
@@ -3287,8 +3287,8 @@ class Monitoring extends eqLogic {
 		
 	} catch (Exception $e) {
 		$cmdResult_srv = '';
-		log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . str_replace("\r\n", "\\r\\n", $_cmd));
-		log::add('Monitoring', 'error', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Exception :: ' . $e->getMessage());		}
+		log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $_cmd)));
+		log::add('Monitoring', 'error', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Exception :: ' . self::maskSecrets($e->getMessage()));		}
 		return $cmdResult_srv;
 	}
 
@@ -3304,11 +3304,11 @@ class Monitoring extends eqLogic {
 				$cmdResult_ssh = trim($result->output);
 			}
 			if ($result->errorOutput !== '') {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Stderr :: ' . str_replace(["\r\n", "\n"], '\\n', trim($result->errorOutput)));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Stderr :: ' . self::maskSecrets(str_replace(["\r\n", "\n"], '\\n', trim($result->errorOutput))));
 			}
 			if ($cmdResult_ssh !== '') {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", $cmd_ssh));
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Result :: ' . $cmdResult_ssh);
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd_ssh)));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Result :: ' . self::maskSecrets($cmdResult_ssh));
 			}
 
 			// Temporisation entre les commandes pour éviter la surcharge CPU
@@ -3318,8 +3318,8 @@ class Monitoring extends eqLogic {
 
 		} catch (Exception $e) {
 			$cmdResult_ssh = '';
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", $cmd_ssh));
-			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Cmd Exception :: ' . $e->getMessage());
+			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd_ssh)));
+			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Cmd Exception :: ' . self::maskSecrets($e->getMessage()));
 		}
 		return $cmdResult_ssh;
 	}
@@ -3867,7 +3867,7 @@ class Monitoring extends eqLogic {
 							sshmanager::closeConnection((int) $hostId);
 							log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] Connexion SSH fermée');
 						} catch (Exception $e) {
-							log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Erreur lors de la fermeture :: ' . $e->getMessage());
+							log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Erreur lors de la fermeture :: ' . self::maskSecrets($e->getMessage()));
 						}
 					}
 				}
@@ -4228,7 +4228,7 @@ class Monitoring extends eqLogic {
 			unset($dataresult, $dataresult_stats, $commands);
 
 		} catch (Exception $e) {
-			log::add('Monitoring', 'error', '[' . $equipement . '][getInformations] Exception (Line ' . $e->getLine() . ') :: '. $e->getMessage());
+			log::add('Monitoring', 'error', '[' . $equipement . '][getInformations] Exception (Line ' . $e->getLine() . ') :: '. self::maskSecrets($e->getMessage()));
 			log::add('Monitoring', 'debug', '[' . $equipement . '][getInformations] Exception Trace :: '. json_encode($e->getTrace()));
 		}
 	}
@@ -4288,7 +4288,7 @@ class Monitoring extends eqLogic {
 						sshmanager::closeConnection((int) $hostId);
 						log::add('Monitoring', 'debug', '['. $equipement .'][SSH-CNX] Connexion SSH fermée');
 					} catch (Exception $e) {
-						log::add('Monitoring', 'warning', '['. $equipement .'][SSH-CNX] Erreur lors de la fermeture :: ' . $e->getMessage());
+						log::add('Monitoring', 'warning', '['. $equipement .'][SSH-CNX] Erreur lors de la fermeture :: ' . self::maskSecrets($e->getMessage()));
 					}
 				}
 
@@ -4322,6 +4322,34 @@ class Monitoring extends eqLogic {
 					break;
 			}
 		}
+	}
+
+	/**
+	 * Masque les secrets d'un texte avant de l'écrire dans le log ou dans un message : identifiants d'une URL, jeton
+	 * « Bearer », valeur d'une clé sensible (clé API, token, mot de passe).
+	 */
+	public static function maskSecrets(string $_text): string {
+		$text = preg_replace(
+			array(
+				// Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des mots-clés)
+				'~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
+				'~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\':\\\\]+@~i',
+				'/(\bbearer\s+)[^\s"\']+/i',
+			),
+			array('$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT'),
+			$_text
+		);
+		if ($text === null) {
+			return '[contenu masqué : filtrage impossible]';
+		}
+		// Clé API, token et mot de passe : une valeur entre guillemets est masquée jusqu'au guillemet fermant (espaces et
+		// ponctuation compris), une valeur sans guillemets jusqu'au premier séparateur. « => » n'est pas un « = » et
+		// « [clé:…] » n'est pas « clé: » (code, affichage de tableau)
+		return preg_replace_callback(
+			'/(?<!\[)(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd)\b["\']?\s*(?::|=(?!>))\s*)("(?:[^"\\\\]|\\\\.)+"|\'(?:[^\'\\\\]|\\\\.)+\'|[^"\'&\s,}]+)/i',
+			fn(array $m) => $m[1] . (in_array($m[2][0], array('"', "'"), true) ? $m[2][0] . 'sEcReT' . $m[2][0] : 'sEcReT'),
+			$text
+		) ?? '[contenu masqué : filtrage impossible]';
 	}
 }
 

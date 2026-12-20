@@ -48,7 +48,7 @@ switch ($argv[1]) {
 			$_plugin = plugin::byId('sshmanager');
 		} catch (Exception $e) {
 			$_plugin = null;
-			log::add($_logName, 'warning', '[DEP-INSTALL] ' . $e->getMessage());
+			log::add($_logName, 'warning', '[DEP-INSTALL] ' . Monitoring::maskSecrets($e->getMessage()));
 		}
 
 		if (is_object($_plugin)) {
@@ -88,7 +88,7 @@ switch ($argv[1]) {
 					try {
 						$_plugin = plugin::byId('sshmanager');
 					} catch (Exception $e) {
-						log::add($_logName, 'debug', '[DEP-INSTALL] Attente (' . strval($num) . ') :: ' . $e->getMessage());
+						log::add($_logName, 'debug', '[DEP-INSTALL] Attente (' . strval($num) . ') :: ' . Monitoring::maskSecrets($e->getMessage()));
 						sleep(1);
 					}
 				}
@@ -145,7 +145,7 @@ function installSSHManager(update $_pluginSource, string $_sourceType, string $_
 		$_pluginToInstall->doUpdate();
 		return true;
 	} catch (\Throwable $e) {
-		$_failure = 'SSH Manager n\'a pas pu être ' . $_action . ' : ' . $e->getMessage();
+		$_failure = 'SSH Manager n\'a pas pu être ' . $_action . ' : ' . Monitoring::maskSecrets($e->getMessage());
 		log::add($_logName, 'error', '[DEP-INSTALL] ' . $_failure);
 		message::add('Monitoring', $_failure);
 		return false;
@@ -163,7 +163,7 @@ function activateSSHManager(plugin $_plugin, string $_logName): bool {
 		log::add($_logName, 'info', '[DEP-INSTALL] Le plugin SSHManager est maintenant activé');
 		return true;
 	} catch (\Throwable $e) {
-		log::add($_logName, 'error', '[DEP-INSTALL] Le plugin SSHManager n\'a pas pu être activé : ' . $e->getMessage());
+		log::add($_logName, 'error', '[DEP-INSTALL] Le plugin SSHManager n\'a pas pu être activé : ' . Monitoring::maskSecrets($e->getMessage()));
 		return false;
 	}
 }
