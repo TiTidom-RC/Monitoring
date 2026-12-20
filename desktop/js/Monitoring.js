@@ -221,15 +221,6 @@ const handleAsusChange = function(event) {
   )
 }
 
-const handleSynoTempPath = function(event) {
-  const tempPath = document.querySelector('.syno_conf_temppath')
-  if (event.currentTarget.checked) {
-    tempPath?.seen()
-  } else {
-    tempPath?.unseen()
-  }
-}
-
 const handleLinuxTempCmd = function(event) {
   const tempCmd = document.querySelector('.linux_class_temp_cmd')
   if (event.currentTarget.checked) {
@@ -291,8 +282,6 @@ function printEqLogic(_eqLogic) {
     asusCheckbox: document.querySelector(SELECTORS.ASUS_CHECKBOX),
     synoConf: document.querySelector(SELECTORS.SYNO_CONF),
     asusConf: document.querySelector(SELECTORS.ASUS_CONF),
-    synoTempPath: document.querySelector('.eqLogicAttr[data-l2key="syno_use_temp_path"]'),
-    synoTempPathDiv: document.querySelector('.syno_conf_temppath'),
     linuxTempCmd: document.querySelector('.eqLogicAttr[data-l2key="linux_use_temp_cmd"]'),
     linuxTempCmdDiv: document.querySelector('.linux_class_temp_cmd'),
     pullCustom: document.querySelector('.eqLogicAttr[data-l2key="pull_use_custom"]'),
@@ -335,17 +324,6 @@ function printEqLogic(_eqLogic) {
       elements.synoCheckbox?.jeeValue(0)
     } else {
       elements.asusConf?.unseen()
-    }
-  }
-  
-  if (elements.synoTempPath) {
-    elements.synoTempPath.removeEventListener('change', handleSynoTempPath)
-    elements.synoTempPath.addEventListener('change', handleSynoTempPath)
-    // Initialiser l'affichage au chargement
-    if (elements.synoTempPath.checked) {
-      elements.synoTempPathDiv?.seen()
-    } else {
-      elements.synoTempPathDiv?.unseen()
     }
   }
   

@@ -295,19 +295,6 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
                                             <span style="font-size: 85%;">({{A cocher si vous avez un disque eSATA}})</span>
                                         </div>
                                     </div>
-                                    <div class="form-group">
-                                        <label class="col-md-2 control-label" >{{Temp (Alt)}}</label>
-                                        <div class="col-md-8">
-                                            <input type="checkbox" class="eqLogicAttr" data-l1key="configuration"  data-l2key="syno_use_temp_path" />
-                                            <span style="font-size: 85%;">({{A cocher pour spécifier la commande de récupération de température}})</span>
-                                        </div>
-                                    </div>
-                                    <div class="form-group syno_conf_temppath" style="display:none;">
-                                        <label class="col-md-2 control-label" >{{Commande Temp}}</label>
-                                        <div class="col-md-6">
-                                            <input class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="syno_temp_path" type="text" placeholder="timeout 3 cat /sys/devices/platform/coretemp.0/temp2_input" />
-                                        </div>
-                                    </div>
                                 </div>
                                 <div class="form-group">
                                     <label class="col-md-2 control-label" >{{QNAP}}</label>
@@ -339,7 +326,7 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
                                 </div>
 					        </fieldset>
                             <fieldset>
-                                <legend>{{Linux / Proxmox}} :</legend>
+                                <legend>{{Options avancées}} :</legend>
                                 <div class="form-group">
                                     <label class="col-md-2 control-label" >{{Temp (Alt)}}</label>
                                     <div class="col-md-8">

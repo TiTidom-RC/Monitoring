@@ -23,20 +23,6 @@ class Monitoring extends eqLogic {
 	/** @var array<int|string, true> équipements dont le délai invalide a déjà été signalé (localTimeout) */
 	private static array $_invalidTimeoutLogged = [];
 
-	public function decrypt() {
-		$this->setConfiguration('user', utils::decrypt($this->getConfiguration('user')));
-		$this->setConfiguration('password', utils::decrypt($this->getConfiguration('password')));
-		$this->setConfiguration('ssh-key', utils::decrypt($this->getConfiguration('ssh-key')));
-		$this->setConfiguration('ssh-passphrase', utils::decrypt($this->getConfiguration('ssh-passphrase')));
-	}
-	
-	public function encrypt() {
-		$this->setConfiguration('user', utils::encrypt($this->getConfiguration('user')));
-		$this->setConfiguration('password', utils::encrypt($this->getConfiguration('password')));
-		$this->setConfiguration('ssh-key', utils::encrypt($this->getConfiguration('ssh-key')));
-		$this->setConfiguration('ssh-passphrase', utils::encrypt($this->getConfiguration('ssh-passphrase')));
-	}
-
 	public static function getConfigForCommunity() {
 
 		$isSSHMExist = class_exists('sshmanager');
@@ -65,49 +51,6 @@ class Monitoring extends eqLogic {
 
 		$CommunityInfo .= "```";
 		return $CommunityInfo;
-	}
-
-	public static function doMigrationToV3() {
-		if (class_exists('sshmanager')) {
-			log::add('Monitoring', 'info', __('[MIGRATION] Début de la migration vers la v3.0', __FILE__));
-		
-			// Récupération de tous les équipements de type Monitoring
-			$eqLogics = eqLogic::byType('Monitoring');
-			$nbMigrated = 0;
-			foreach ($eqLogics as $eqLogic) {
-				log::add('Monitoring', 'debug', __('[MIGRATION] Equipement :: ', __FILE__) . $eqLogic->getName());
-				$oldConfLocalOrRemote = $eqLogic->getConfiguration('maitreesclave');
-				if ($oldConfLocalOrRemote == 'deporte' || $oldConfLocalOrRemote == 'deporte-key') {
-					log::add('Monitoring', 'info', __('[MIGRATION] Equipement Distant :: ', __FILE__) . $eqLogic->getName() . ' :: Migration en cours');
-					try {
-						$sshManager = new sshmanager();
-						$sshManager->setEqType_name('sshmanager');
-						$sshManager->setName($eqLogic->getName() . ' - SSH');
-						$sshManager->setIsEnable($eqLogic->getIsEnable());
-						$sshManager->setIsVisible(false);
-						$sshManager->setObject_id($eqLogic->getObject_id());
-						$sshManager->setConfiguration('host', $eqLogic->getConfiguration('addressip'));
-						$sshManager->setConfiguration('port', $eqLogic->getConfiguration('portssh'));
-						$sshManager->setConfiguration('username', $eqLogic->getConfiguration('user'));
-						$sshManager->setConfiguration('password', $eqLogic->getConfiguration('password'));
-						$sshManager->setConfiguration('ssh-key', $eqLogic->getConfiguration('ssh-key'));
-						$sshManager->setConfiguration('ssh-passphrase', $eqLogic->getConfiguration('ssh-passphrase'));
-						$sshManager->setConfiguration('timeout', $eqLogic->getConfiguration('timeoutssh'));
-						$sshManager->setConfiguration('auth-method', $eqLogic->getConfiguration('maitreesclave') == 'deporte' ? 'password' : 'ssh-key');
-						$sshManager->save();
-						$nbMigrated++;
-						message::add('Monitoring', __('Equipement Distant :: ', __FILE__) . $eqLogic->getName() . ' :: Migration OK', 'migration');
-						log::add('Monitoring', 'info', __('[MIGRATION] Equipement Distant :: ', __FILE__) . $eqLogic->getName() . ' :: Migration OK');
-					} catch (Exception $e) {
-						log::add('Monitoring', 'error', __('[MIGRATION] Erreur lors de la migration de l\'équipement :: ', __FILE__) . $eqLogic->getName() . ' :: ' . self::maskSecrets($e->getMessage()));
-					}
-				}
-			}
-			log::add('Monitoring', 'info', __('[MIGRATION] Fin de la migration vers la v3.0', __FILE__) . ' :: ' . $nbMigrated . ' équipement(s) migré(s)');
-			return ('Migration vers la v3.0 terminée :: ' . $nbMigrated . ' équipement(s) migré(s)');
-		} else {
-			throw new Exception(__('Le plugin SSH Manager n\'est pas actif !', __FILE__));
-		}
 	}
 
 	public static function dependancy_install() {

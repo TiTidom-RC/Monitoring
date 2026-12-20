@@ -30,17 +30,6 @@ try {
     */
     ajax::init(array());
     
-    if (init('action') == 'doMigration') {
-        try {
-            $resultMigration = Monitoring::doMigrationToV3();
-            config::save('isMigrated', '1', 'Monitoring');
-            ajax::success($resultMigration);
-        } catch (Exception $e) {
-            config::save('isMigrated', '0', 'Monitoring');
-            ajax::error(displayException($e), $e->getCode());
-        }
-    }
-
     if (init('action') == 'getHealthData') {
         $eqLogics = eqLogic::byType('Monitoring');
         $healthData = array();

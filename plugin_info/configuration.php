@@ -117,23 +117,6 @@ $_labelBranchSSHM = $_branchLabel($_branchSSHManager);
                     <input type="checkbox" class="configKey form-control" data-l1key="configRandomDelay" />
                 </div>
             </div>
-            <legend><i class="fas fa-clipboard-check"></i> {{Migration v2.5 -> v3.0}}</legend>
-            <div class="form-group">
-                <label class="col-md-3 control-label">{{Statut Migration}}
-                    <sup><i class="fas fa-question-circle tooltips" title="{{Si cette case est cochée, alors la migration de la version 2.5 vers 3.0 a déjà été effectuée au moins une fois}}"></i></sup>
-                </label>
-                <div class="col-md-3">
-                    <input type="checkbox" class="configKey" data-l1key="isMigrated" disabled />
-                </div>
-            </div>
-            <div class="form-group">
-                <label class="col-md-3 control-label">{{Migrer les paramètres SSH des équipements}}
-                    <sup><i class="fas fa-question-circle tooltips" title="{{Migrer les paramètres des hôtes distants de vos équipements (v2.5) vers SSH Manager}}"></i></sup>
-                </label>
-                <div class="col-md-3">
-                    <a class="btn btn-warning customclass-migrate"><i class="fas fa-play-circle"></i> {{Migrer (v2.5 -> v3.0)}}</a>
-                </div>
-            </div>
             <legend><i class="fas fa-chart-line"></i> {{Statistiques Mémoire}} :</legend>
             <div class="form-group">
                 <label class="col-md-3 control-label">{{Stats Mémoire Equipement Local}}
@@ -162,57 +145,3 @@ $_labelBranchSSHM = $_branchLabel($_branchSSHManager);
         </div>
     </fieldset>
 </form>
-
-<script>
-    document.querySelector('.customclass-migrate').addEventListener('click', function() {
-        jeeDialog.confirm({
-            title: '<i class="warning fas fa-question-circle"></i> Migration v2.5 -> v3.0',
-            message: 'Etes-vous sûr de vouloir lancer la migration de la configuration des équipements distants vers SSH Manager ?',
-            buttons: {
-                confirm: {
-                    label: 'Migrer',
-                    className: 'warning'
-                },
-                cancel: {
-                    label: 'Annuler',
-                    className: 'info'
-                }
-            },
-            callback: function (result) {
-                if (result) {
-                    domUtils.ajax({
-                        type: 'POST',
-                        url: 'plugins/Monitoring/core/ajax/Monitoring.ajax.php',
-                        data: {
-                            action: "doMigration",
-                        },
-                        dataType: 'json',
-                        async: true,
-                        global: false,
-                        error: function (request, status, error) {
-                            handleAjaxError(request, status, error);
-                        },
-                        success: function (data) {
-                            if (data.state != 'ok') {
-                                jeedomUtils.showAlert({
-                                    title: "Monitoring - Migration v2.5 -> v3.0",
-                                    message: data.result,
-                                    level: 'danger',
-                                    emptyBefore: false
-                                });
-                                return;
-                            } else {
-                                jeedomUtils.showAlert({
-                                    title: "Monitoring - Migration v2.5 -> v3.0",
-                                    message: data.result,
-                                    level: 'success',
-                                    emptyBefore: false
-                                });
-                            }
-                        }
-                    });
-                }
-            }
-        });
-    });
-</script>
