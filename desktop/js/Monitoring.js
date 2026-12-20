@@ -269,18 +269,15 @@ const handleLocalDistant = function(event) {
   }
 }
 
-// Event delegation pour openLocation (global, attaché une seule fois)
-if (!window.monitoringOpenLocationAttached) {
-  window.monitoringOpenLocationAttached = true
-  
-  document.addEventListener('click', (event) => {
-    const target = event.target.closest('.pluginAction[data-action=openLocation]')
-    if (target) {
-      event.preventDefault()
-      window.open(target.getAttribute('data-location'), '_blank', null)
-    }
-  })
-}
+// Délégation des clics openLocation sur document : fonction nommée, retirée puis reposée à chaque exécution du
+// script, et retirée par le Core au changement de page (registerEvent)
+document.unRegisterEvent('click', 'monitoringOpenLocation').registerEvent('click', function monitoringOpenLocation(event) {
+  const target = event.target.closest('.pluginAction[data-action=openLocation]')
+  if (target) {
+    event.preventDefault()
+    window.open(target.getAttribute('data-location'), '_blank', null)
+  }
+})
 
 function printEqLogic(_eqLogic) {
   if (!_eqLogic) return

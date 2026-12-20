@@ -25,9 +25,6 @@ const SELECTORS = {
   TABLE_BODY: '#table_healthMonitoring tbody'
 }
 
-// Global handler reference to ensure single event listener
-let healthCmdUpdateHandler = null
-
 // ========================================
 // === CORE FUNCTIONS ===
 // ========================================
@@ -46,10 +43,7 @@ const initModalHealthMonitoring = () => {
  */
 const cleanupHealthMonitoring = () => {
   // Remove WebSocket event listener
-  if (healthCmdUpdateHandler) {
-    document.body.removeEventListener('cmd::update', healthCmdUpdateHandler)
-    healthCmdUpdateHandler = null
-  }
+  document.body.unRegisterEvent('cmd::update', 'monitoringHealthCmdUpdate')
   
   // Clear search input event listeners (handled by DOM removal)
   // Clear button event listeners (handled by DOM removal)
@@ -244,13 +238,9 @@ const displayHealthData = (healthData) => {
     jeedom.cmd.refreshValue(cmdElements)
   }
   
-  // Remove previous event listener if exists to avoid duplicates
-  if (healthCmdUpdateHandler) {
-    document.body.removeEventListener('cmd::update', healthCmdUpdateHandler)
-  }
-  
-  // Single global event listener for cmd::update (performance optimization)
-  healthCmdUpdateHandler = (e) => {
+  // Écouteur cmd::update unique : fonction nommée, retirée puis reposée à chaque chargement des données, et retirée
+  // par le Core au changement de page (registerEvent)
+  document.body.unRegisterEvent('cmd::update', 'monitoringHealthCmdUpdate').registerEvent('cmd::update', function monitoringHealthCmdUpdate(e) {
     if (!e.detail) return
     
     const updates = Array.isArray(e.detail) ? e.detail : [e.detail]
@@ -339,9 +329,7 @@ const displayHealthData = (healthData) => {
         }
       }
     })
-  }
-  
-  document.body.addEventListener('cmd::update', healthCmdUpdateHandler)
+  })
 }
 
 // ========================================

@@ -23,5 +23,6 @@
 
 ## Frontend et style
 - Vanilla JS (pas de jQuery, sauf pour les ponts avec Jeedom).
+- Écouteurs posés sur un élément qui survit à la navigation (`document`, `document.body`, `window`, une fenêtre `jeeDialog`) : mécanisme du Core, avec une fonction nommée préfixée par l'identifiant du plugin, `document.body.unRegisterEvent('click', 'monitoringPageClick').registerEvent('click', function monitoringPageClick(event) { … })`. Le Core les retire au changement de page, et le retrait par nom évite les doublons quand le script est réexécuté. Jamais de garde `window._…Attached`, ni de fonction rangée sur `window`. Pont jQuery : espace de noms, `$('body').off('evt.monitoringBridge').on('evt.monitoringBridge', …)`.
 - Nommage : camelCase.
 - Accolades : style K&R.

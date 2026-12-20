@@ -51,6 +51,7 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 - Ne jamais réimplémenter une fonction du Core Jeedom (`log::add`, `config::byKey`, `eqLogic::byType`, `jeedom::getTmpFolder`…) : chercher d'abord dans `../Jeedom/core`.
 - Chaînes traduisibles : `__('...', __FILE__)` en PHP, `{{...}}` dans les templates `desktop/php`. Rédiger en français uniquement.
 - JavaScript : vanilla JS, pas de jQuery, sauf pour les ponts imposés par Jeedom.
+- Écouteurs posés sur un élément qui survit à la navigation (`document`, `document.body`, `window`, une fenêtre `jeeDialog`) : mécanisme du Core, avec une fonction nommée préfixée par l'identifiant du plugin, `document.body.unRegisterEvent('click', 'monitoringPageClick').registerEvent('click', function monitoringPageClick(event) { … })`. Le Core les retire au changement de page, et le retrait par nom évite les doublons quand le script est réexécuté. Jamais de garde `window._…Attached`, ni de fonction rangée sur `window`. Pont jQuery : espace de noms, `$('body').off('evt.monitoringBridge').on('evt.monitoringBridge', …)`.
 
 ## Documentation utilisateur (repo voisin `../Documentation`)
 
