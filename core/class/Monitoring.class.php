@@ -186,18 +186,22 @@ class Monitoring extends eqLogic {
 			/** @var Monitoring $Monitoring */
 			foreach (eqLogic::byType('Monitoring', true) as $Monitoring) {
 				if ($Monitoring->getConfiguration('pull_use_custom', '0') == '0' && ($Monitoring->getConfiguration('localoudistant') != 'local' || config::byKey('configPullLocal', 'Monitoring') == '0')) {
-					$cronState = $Monitoring->getCmd(null, 'cron_status');
-					if (is_object($cronState) && $cronState->execCmd() === 0) {
-						log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Pull (15min) :: En Pause');
-					} else {
-						log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Lancement (15min)');
-						$Monitoring->getInformations();
-						if ($mem_stats) {
-							$mem_cycle_usage = memory_get_usage();
-							$mem_cycle_peak = memory_get_peak_usage();
-							log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+					try {
+						$cronState = $Monitoring->getCmd(null, 'cron_status');
+						if (is_object($cronState) && $cronState->execCmd() === 0) {
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Pull (15min) :: En Pause');
+						} else {
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Lancement (15min)');
+							$Monitoring->getInformations();
+							if ($mem_stats) {
+								$mem_cycle_usage = memory_get_usage();
+								$mem_cycle_peak = memory_get_peak_usage();
+								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+							}
+							$Monitoring->refreshWidget();
 						}
-						$Monitoring->refreshWidget();
+					} catch (\Throwable $e) {
+						log::add('Monitoring', 'error', '[' . $Monitoring->getName() .'][PULL] Erreur :: ' . self::maskSecrets($e->getMessage()));
 					}
 				}
 			}
@@ -229,18 +233,22 @@ class Monitoring extends eqLogic {
 			/** @var Monitoring $Monitoring */
 			foreach (eqLogic::byType('Monitoring', true) as $Monitoring) {
 				if ($Monitoring->getConfiguration('pull_use_custom', '0') == '0' && $Monitoring->getConfiguration('localoudistant') == 'local') {
-					$cronState = $Monitoring->getCmd(null, 'cron_status');
-					if (is_object($cronState) && $cronState->execCmd() === 0) {
-						log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] PullLocal (1min) :: En Pause');
-					} else {
-						log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] Lancement (1min)');
-						$Monitoring->getInformations();
-						if ($mem_stats) {
-							$mem_cycle_usage = memory_get_usage();
-							$mem_cycle_peak = memory_get_peak_usage();
-							log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLLOCAL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+					try {
+						$cronState = $Monitoring->getCmd(null, 'cron_status');
+						if (is_object($cronState) && $cronState->execCmd() === 0) {
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] PullLocal (1min) :: En Pause');
+						} else {
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] Lancement (1min)');
+							$Monitoring->getInformations();
+							if ($mem_stats) {
+								$mem_cycle_usage = memory_get_usage();
+								$mem_cycle_peak = memory_get_peak_usage();
+								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLLOCAL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+							}
+							$Monitoring->refreshWidget();
 						}
-						$Monitoring->refreshWidget();
+					} catch (\Throwable $e) {
+						log::add('Monitoring', 'error', '[' . $Monitoring->getName() .'][PULLLOCAL] Erreur :: ' . self::maskSecrets($e->getMessage()));
 					}
 				}
 			}
@@ -3251,6 +3259,18 @@ class Monitoring extends eqLogic {
 		}
 	}
 
+	/**
+	 * Ferme la connexion SSH ouverte par connectSSH() ; un échec de la fermeture est journalisé, sans interrompre.
+	 */
+	private function closeSSH(int|string $hostId): void {
+		try {
+			sshmanager::closeConnection((int) $hostId);
+			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] Connexion SSH fermée');
+		} catch (\Throwable $e) {
+			log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Erreur lors de la fermeture :: ' . self::maskSecrets($e->getMessage()));
+		}
+	}
+
 	public function execSRV(string $cmd_srv = '', string $cmdName_srv = '', bool $timeout_srv = true, float $cmd_delay = 0.0) {
 		$conf_timeoutSrv = $this->getConfiguration('timeoutsrv', 30);
 		$cmdResult_srv = '';
@@ -3688,6 +3708,8 @@ class Monitoring extends eqLogic {
 
 	public function getInformations() {
 		$equipement = $this->getName();
+		// ID de l'hôte SSH tant que sa connexion est ouverte : fermée par le finally si le relevé s'interrompt
+		$openHostId = null;
 		try {
 			// Configuration Locale ou Distante
 			$confLocalOrRemote = $this->getConfiguration('localoudistant');
@@ -3725,8 +3747,10 @@ class Monitoring extends eqLogic {
 			// Configuration distante
 			if ($confLocalOrRemote == 'distant' && $this->getIsEnable()) {
 				[$cnx_ssh, $hostId] = $this->connectSSH();
-				
+
 				if ($cnx_ssh == 'OK') {
+					$openHostId = $hostId;
+
 					// OS Type
 					$osType = $isSynology ? "Synology" : ($isAsusWRT ? "AsusWRT" : ($isQNAP ? "QNAP" : ''));
 
@@ -3861,15 +3885,9 @@ class Monitoring extends eqLogic {
 					$perso4_cmd = $this->getCmdPerso('perso4');
 					$perso4 = !empty($perso4_cmd) ? $this->execSSH($hostId, $perso4_cmd, 'Perso4', $cmd_delay, true) : '';
 
-					// Fermeture explicite de la connexion SSH
-					if (class_exists('sshmanager')) {
-						try {
-							sshmanager::closeConnection((int) $hostId);
-							log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] Connexion SSH fermée');
-						} catch (Exception $e) {
-							log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Erreur lors de la fermeture :: ' . self::maskSecrets($e->getMessage()));
-						}
-					}
+					// Fermeture dès la dernière commande ; après une erreur, par le finally
+					$this->closeSSH($openHostId);
+					$openHostId = null;
 				}
 			}
 			// Configuration locale
@@ -4227,9 +4245,13 @@ class Monitoring extends eqLogic {
 
 			unset($dataresult, $dataresult_stats, $commands);
 
-		} catch (Exception $e) {
+		} catch (\Throwable $e) {
 			log::add('Monitoring', 'error', '[' . $equipement . '][getInformations] Exception (Line ' . $e->getLine() . ') :: '. self::maskSecrets($e->getMessage()));
-			log::add('Monitoring', 'debug', '[' . $equipement . '][getInformations] Exception Trace :: '. json_encode($e->getTrace()));
+			log::add('Monitoring', 'debug', '[' . $equipement . '][getInformations] Exception Trace :: '. self::maskSecrets((string) json_encode($e->getTrace())));
+		} finally {
+			if ($openHostId !== null) {
+				$this->closeSSH($openHostId);
+			}
 		}
 	}
 
@@ -4244,54 +4266,47 @@ class Monitoring extends eqLogic {
 			[$cnx_ssh, $hostId] = $this->connectSSH();
 				
 			if ($cnx_ssh == 'OK') {
-				switch ($paramaction) {
-					case "reboot":
-						if ($isSynology) {
-							$rebootcmd = "timeout 3 sudo -S /sbin/shutdown -r now 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-REBOOT] Lancement commande distante REBOOT');
-						} elseif ($isQNAP) {
-							$rebootcmd = "sudo -S /sbin/reboot 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-REBOOT] Lancement commande distante REBOOT');
-						} elseif ($isAsusWRT) {
-							// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
-							$rebootcmd = "reboot 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-REBOOT] Lancement commande distante REBOOT');
-						} else {
-							$rebootcmd = "timeout 3 sudo -S reboot 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-REBOOT] Lancement commande distante REBOOT');
-						}
-						$reboot = $this->execSSH($hostId, $rebootcmd, 'Reboot');
-						break;
-					case "poweroff":
-						if ($isSynology) {
-							$poweroffcmd = 'timeout 3 sudo -S /sbin/shutdown -h now 2>/dev/null';
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-POWEROFF] Lancement commande distante POWEROFF');
-						} elseif ($isQNAP) {
-							$poweroffcmd = "sudo -S /sbin/poweroff 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-POWEROFF] Lancement commande distante POWEROFF');
-						} elseif ($isAsusWRT) {
-							// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
-							// $poweroffcmd = "halt -p 2>/dev/null";
-							$poweroffcmd = "halt 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-POWEROFF] Lancement commande distante POWEROFF');
-						} else {
-							$poweroffcmd = "timeout 3 sudo -S poweroff 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-POWEROFF] Lancement commande distante POWEROFF');
-						}
-						$poweroff = $this->execSSH($hostId, $poweroffcmd, 'PowerOff');
-						break;
-				}
-				
-				// Fermeture explicite de la connexion SSH
-				if (class_exists('sshmanager')) {
-					try {
-						sshmanager::closeConnection((int) $hostId);
-						log::add('Monitoring', 'debug', '['. $equipement .'][SSH-CNX] Connexion SSH fermée');
-					} catch (Exception $e) {
-						log::add('Monitoring', 'warning', '['. $equipement .'][SSH-CNX] Erreur lors de la fermeture :: ' . self::maskSecrets($e->getMessage()));
+				try {
+					switch ($paramaction) {
+						case "reboot":
+							if ($isSynology) {
+								$rebootcmd = "timeout 3 sudo -S /sbin/shutdown -r now 2>/dev/null";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-REBOOT] Lancement commande distante REBOOT');
+							} elseif ($isQNAP) {
+								$rebootcmd = "sudo -S /sbin/reboot 2>/dev/null";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-REBOOT] Lancement commande distante REBOOT');
+							} elseif ($isAsusWRT) {
+								// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
+								$rebootcmd = "reboot 2>/dev/null";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-REBOOT] Lancement commande distante REBOOT');
+							} else {
+								$rebootcmd = "timeout 3 sudo -S reboot 2>/dev/null";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-REBOOT] Lancement commande distante REBOOT');
+							}
+							$reboot = $this->execSSH($hostId, $rebootcmd, 'Reboot');
+							break;
+						case "poweroff":
+							if ($isSynology) {
+								$poweroffcmd = 'timeout 3 sudo -S /sbin/shutdown -h now 2>/dev/null';
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-POWEROFF] Lancement commande distante POWEROFF');
+							} elseif ($isQNAP) {
+								$poweroffcmd = "sudo -S /sbin/poweroff 2>/dev/null";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-POWEROFF] Lancement commande distante POWEROFF');
+							} elseif ($isAsusWRT) {
+								// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
+								// $poweroffcmd = "halt -p 2>/dev/null";
+								$poweroffcmd = "halt 2>/dev/null";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-POWEROFF] Lancement commande distante POWEROFF');
+							} else {
+								$poweroffcmd = "timeout 3 sudo -S poweroff 2>/dev/null";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-POWEROFF] Lancement commande distante POWEROFF');
+							}
+							$poweroff = $this->execSSH($hostId, $poweroffcmd, 'PowerOff');
+							break;
 					}
+				} finally {
+					$this->closeSSH($hostId);
 				}
-
 			} else {
 				log::add('Monitoring', 'error', '['. $equipement .'][SSH] Reboot/Shutdown :: Connection SSH KO');
 			}

@@ -2,12 +2,12 @@
 
 namespace Monitoring\Tests\Unit;
 
-use SshManager\Tests\Support\SshManagerTestCase;
+use Monitoring\Tests\Support\MonitoringTestCase;
 
 /**
  * Masquage des secrets du log et des messages (Monitoring::maskSecrets) : règles une à une, puis lignes réelles du log.
  */
-final class MaskSecretsTest extends SshManagerTestCase {
+final class MaskSecretsTest extends MonitoringTestCase {
     /**
      * @return iterable<string, array{string, string}>
      */

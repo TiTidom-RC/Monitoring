@@ -6,8 +6,9 @@
  *
  * Les deux classes chargent le Core par un chemin relatif à leur emplacement (__DIR__ . '/../../../../core/php/core.inc.php') :
  * les plugins sont donc copiés dans <racine>/plugins/, à côté d'un faux <racine>/core/php/core.inc.php qui charge le faux
- * Core de SSH Manager (tests/Support/JeedomCore.php de son dépôt). Le vendor/ de SSH Manager est un lien vers celui de
- * son dépôt. Rien n'est écrit dans les dépôts.
+ * Core de SSH Manager (tests/Support/JeedomCore.php de son dépôt), complété par celui de Monitoring
+ * (tests/Support/MonitoringCore.php). Le vendor/ de SSH Manager est un lien vers celui de son dépôt. Rien n'est
+ * écrit dans les dépôts.
  */
 
 $repository = dirname(__DIR__);
@@ -32,6 +33,7 @@ file_put_contents(
     $root . '/core/php/core.inc.php',
     "<?php\n// Faux Core des tests (tests/bootstrap.php)\n"
     . 'require_once ' . var_export($sshManager . '/tests/Support/JeedomCore.php', true) . ";\n"
+    . 'require_once ' . var_export(__DIR__ . '/Support/MonitoringCore.php', true) . ";\n"
 );
 
 require_once $root . '/plugins/sshmanager/core/class/sshmanager.class.php';
@@ -40,6 +42,8 @@ JeedomCoreFake::$root = $root;
 require_once $sshManager . '/tests/Support/SshTestEnv.php';
 require_once $sshManager . '/tests/Support/HostFactory.php';
 require_once $sshManager . '/tests/Support/SshManagerTestCase.php';
+require_once __DIR__ . '/Support/MonitoringTestCase.php';
+require_once __DIR__ . '/Support/MonitoringProbe.php';
 
 /**
  * Supprime l'arborescence de test. Un lien symbolique est supprimé sans être suivi : le vendor/ de SSH Manager n'est
