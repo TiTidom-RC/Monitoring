@@ -39,6 +39,8 @@ const HISTORIZED_COMMANDS = Object.freeze([
   'hdd_used_percent', 'hdd_free_percent', 'cpu_temp',
   'perso1', 'perso2', 'perso3', 'perso4',
   'syno_hddv2_total', 'syno_hddv2_used', 'syno_hddv2_free', 'syno_hddv2_used_percent', 'syno_hddv2_free_percent',
+  'syno_hddv3_total', 'syno_hddv3_used', 'syno_hddv3_free', 'syno_hddv3_used_percent', 'syno_hddv3_free_percent',
+  'syno_hddv4_total', 'syno_hddv4_used', 'syno_hddv4_free', 'syno_hddv4_used_percent', 'syno_hddv4_free_percent',
   'syno_hddusb_total', 'syno_hddusb_used', 'syno_hddusb_used_percent', 'syno_hddusb_free', 'syno_hddusb_free_percent',
   'syno_hddesata_total', 'syno_hddesata_used', 'syno_hddesata_used_percent', 'syno_hddesata_free', 'syno_hddesata_free_percent',
   'asus_clients_total', 'asus_clients_wifi24', 'asus_clients_wifi5', 'asus_clients_wired',
@@ -49,13 +51,13 @@ const HISTORIZED_COMMANDS = Object.freeze([
 const GREEN_TO_RED_COMMANDS = Object.freeze([
   'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn',
   'memory_used_percent', 'swap_used_percent', 'cpu_temp',
-  'hdd_used_percent', 'syno_hddv2_used_percent', 'syno_hddusb_used_percent', 'syno_hddesata_used_percent'
+  'hdd_used_percent', 'syno_hddv2_used_percent', 'syno_hddv3_used_percent', 'syno_hddv4_used_percent', 'syno_hddusb_used_percent', 'syno_hddesata_used_percent'
 ])
 
 // Commandes avec seuils rouges (bas) vers verts (haut)
 const RED_TO_GREEN_COMMANDS = Object.freeze([
   'memory_free_percent', 'swap_free_percent', 'memory_available_percent',
-  'hdd_free_percent', 'syno_hddv2_free_percent', 'syno_hddusb_free_percent', 'syno_hddesata_free_percent'
+  'hdd_free_percent', 'syno_hddv2_free_percent', 'syno_hddv3_free_percent', 'syno_hddv4_free_percent', 'syno_hddusb_free_percent', 'syno_hddesata_free_percent'
 ])
 
 // Commandes personnalisables
@@ -474,11 +476,7 @@ if (healthButton) {
           }
         }
       },
-      callback: function() {
-        if (typeof initModalHealthMonitoring === 'function') {
-          initModalHealthMonitoring()
-        }
-      },
+      // Initialisation par le script de la fenêtre elle-même (desktop/modal/health.monitoring.php)
       onClose: function() {
         // Clean up resources when modal is closed
         if (typeof cleanupHealthMonitoring === 'function') {

@@ -106,7 +106,8 @@ const displayHealthData = (healthData) => {
     // Prepare searchable values
     const sshStatusSearch = eqLogic.commands?.sshStatus?.value === 'OK' ? 'OK' : eqLogic.commands?.sshStatus?.value === 'KO' ? 'KO' : ''
     const cronValue = eqLogic.commands?.cronStatus?.value
-    const cronStatusSearch = cronValue ? ((cronValue === '1' || cronValue === 1 || cronValue === 'Yes') ? 'ON' : 'OFF') : ''
+    // 0 (cron en pause) est une valeur : seule une valeur absente ou vide ne donne rien à chercher
+    const cronStatusSearch = (cronValue === null || cronValue === undefined || cronValue === '') ? '' : ((cronValue === '1' || cronValue === 1 || cronValue === 'Yes') ? 'ON' : 'OFF')
     
     // Prepare cron custom data
     const cronCustomValue = eqLogic.cronCustom || 0

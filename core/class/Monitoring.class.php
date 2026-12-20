@@ -127,20 +127,19 @@ class Monitoring extends eqLogic {
     }
 
 	public static function dependancy_info() {
-        $_logName = __CLASS__ . '_update';
-
 		$return = array();
-		$return['log'] = log::getPathToLog($_logName);
+		$return['log'] = log::getPathToLog(__CLASS__ . '_update');
 		$return['progress_file'] = jeedom::getTmpFolder(__CLASS__) . '/dependency';
 		if (file_exists(jeedom::getTmpFolder(__CLASS__) . '/dependency')) {
 			$return['state'] = 'in_progress';
 		} else {
+			// Appelée à chaque affichage de l'état des dépendances : rien dans le log quand tout va bien, la raison en
+			// debug sinon (l'état « nok » est affiché par le Core)
 			$missing = self::sshManagerMissing();
 			if ($missing !== null) {
-				log::add($_logName, 'error', '[DEP-INFO] ' . $missing);
+				log::add(__CLASS__, 'debug', '[DEP-INFO] ' . $missing);
 				$return['state'] = 'nok';
 			} else {
-				log::add($_logName, 'info', __('[DEP-INFO] Vérification des dépendances :: OK', __FILE__));
 				$return['state'] = 'ok';
 			}
 		}
