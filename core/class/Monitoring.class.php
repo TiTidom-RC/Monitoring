@@ -277,6 +277,20 @@ class Monitoring extends eqLogic {
 		}
 	}
 
+	/**
+	 * Collecte lancée en arrière-plan par la sauvegarde d'un équipement (postSave, utils::executeAsync) : même si son
+	 * cron est en pause, sans délai aléatoire (action de l'utilisateur).
+	 */
+	public static function pullAfterSave($_options) {
+		/** @var Monitoring $Monitoring */
+		$Monitoring = Monitoring::byId($_options['Monitoring_Id']);
+		if (is_object($Monitoring) && $Monitoring->getIsEnable()) {
+			log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLAFTERSAVE] Lancement (après sauvegarde)');
+			$Monitoring->getInformations();
+			$Monitoring->refreshWidget();
+		}
+	}
+
 	public static function postConfig_configPullLocal($value) {
 		log::add('Monitoring', 'debug', '[CONFIG-SAVE] Configuration PullLocal :: ' . $value);
 	}
@@ -2122,7 +2136,13 @@ class Monitoring extends eqLogic {
 			}
 		}
 
-		$this->getInformations();
+		// Collecte dans une tâche à part : la sauvegarde n'attend pas l'équipement (connexion, commandes)
+		if ($this->getIsEnable()) {
+			utils::executeAsync(__CLASS__, 'pullAfterSave', array('Monitoring_Id' => intval($this->getId())));
+			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Collecte lancée en arrière-plan');
+		} else {
+			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Equipement désactivé : pas de collecte');
+		}
 	}
 
 	public static $_widgetPossibility = array('custom' => true, 'custom::layout' => false);
