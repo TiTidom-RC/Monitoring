@@ -52,57 +52,55 @@ switch ($argv[1]) {
 		}
 
 		if (is_object($_plugin)) {
-			log::add($_logName, 'info', __('[DEP-INSTALL] Le plugin SSHManager est déjà installé', __FILE__));
+			log::add($_logName, 'info', '[DEP-INSTALL] SSH Manager plugin already installed');
 			if (!$_plugin->isActive()) {
-				log::add($_logName, 'error', __('[DEP-INSTALL] Le plugin SSHManager n\'est pas activé', __FILE__));
+				log::add($_logName, 'error', '[DEP-INSTALL] SSH Manager plugin not enabled');
 				activateSSHManager($_plugin, $_logName);
 			} else {
-				log::add($_logName, 'info', __('[DEP-INSTALL] Plugin SSHManager :: actif', __FILE__));
+				log::add($_logName, 'info', '[DEP-INSTALL] SSH Manager plugin enabled');
 			}
 			// Installé mais antérieur à la 2.0 : mis à jour comme il serait installé
 			$_missing = Monitoring::sshManagerMissing();
 			if ($_missing !== null) {
 				log::add($_logName, 'warning', '[DEP-INSTALL] ' . $_missing);
 				if ($_isPublished) {
-					log::add($_logName, 'info', '[DEP-INSTALL] Mise à jour du plugin SSHManager :: ' . $_sourceLabel);
-					if (installSSHManager($_pluginSource, $_sourceType, $_sourceVersion, $_logName, 'mis à jour')) {
-						log::add($_logName, 'info', '[DEP-INSTALL] Le plugin SSHManager est maintenant à jour');
+					log::add($_logName, 'info', '[DEP-INSTALL] Updating SSH Manager plugin :: ' . $_sourceLabel);
+					if (installSSHManager($_pluginSource, $_sourceType, $_sourceVersion, $_logName, true)) {
+						log::add($_logName, 'info', '[DEP-INSTALL] SSH Manager plugin now up to date');
 					}
 				} else {
-					$_notUpdated = 'SSH Manager doit être mis à jour (version 2.0 minimum) : Monitoring est installé depuis la branche ' . $_sourceLabel . ', mettez SSH Manager à jour depuis la branche de votre choix';
-					log::add($_logName, 'warning', '[DEP-INSTALL] ' . $_notUpdated);
-					message::add('Monitoring', $_notUpdated);
+					log::add($_logName, 'warning', '[DEP-INSTALL] SSH Manager must be updated (2.0 or later): Monitoring is installed from branch ' . $_sourceLabel . ', update SSH Manager from the branch of your choice');
+					message::add('Monitoring', sprintf(__('SSH Manager doit être mis à jour (version 2.0 minimum) : Monitoring est installé depuis la branche %s, mettez SSH Manager à jour depuis la branche de votre choix', __FILE__), $_sourceLabel));
 				}
 			}
 		} elseif (!$_isPublished) {
-			$_notInstalled = 'SSH Manager n\'est pas installé : Monitoring est installé depuis la branche ' . $_sourceLabel . ', installez SSH Manager (version 2.0 minimum) depuis la branche de votre choix';
-			log::add($_logName, 'warning', '[DEP-INSTALL] ' . $_notInstalled);
-			message::add('Monitoring', $_notInstalled);
+			log::add($_logName, 'warning', '[DEP-INSTALL] SSH Manager not installed: Monitoring is installed from branch ' . $_sourceLabel . ', install SSH Manager (2.0 or later) from the branch of your choice');
+			message::add('Monitoring', sprintf(__('SSH Manager n\'est pas installé : Monitoring est installé depuis la branche %s, installez SSH Manager (version 2.0 minimum) depuis la branche de votre choix', __FILE__), $_sourceLabel));
 		} else {
-			log::add($_logName, 'info', __('[DEP-INSTALL] Lancement de l\'installation du plugin SSHManager', __FILE__));
-			log::add($_logName, 'info', '[DEP-INSTALL] Installation de la version :: ' . $_sourceLabel);
-			if (installSSHManager($_pluginSource, $_sourceType, $_sourceVersion, $_logName, 'installé')) {
+			log::add($_logName, 'info', '[DEP-INSTALL] Installing SSH Manager plugin');
+			log::add($_logName, 'info', '[DEP-INSTALL] Installing version :: ' . $_sourceLabel);
+			if (installSSHManager($_pluginSource, $_sourceType, $_sourceVersion, $_logName, false)) {
 				// Attente de confirmation d'installation (max 30 secondes)
 				$_plugin = null;
 				for ($num = 30; $num > 0 && !is_object($_plugin); $num--) {
 					try {
 						$_plugin = plugin::byId('sshmanager');
 					} catch (Exception $e) {
-						log::add($_logName, 'debug', '[DEP-INSTALL] Attente (' . $num . ') :: ' . Monitoring::maskSecrets($e->getMessage()));
+						log::add($_logName, 'debug', '[DEP-INSTALL] Waiting (' . $num . ') :: ' . Monitoring::maskSecrets($e->getMessage()));
 						sleep(1);
 					}
 				}
 				if (!is_object($_plugin)) {
-					log::add($_logName, 'error', '[DEP-INSTALL] Le plugin SSHManager n\'a pas pu être installé !');
+					log::add($_logName, 'error', '[DEP-INSTALL] SSH Manager plugin could not be installed');
 				} else {
-					log::add($_logName, 'info', '[DEP-INSTALL] Le plugin SSHManager est maintenant installé');
+					log::add($_logName, 'info', '[DEP-INSTALL] SSH Manager plugin now installed');
 					if (activateSSHManager($_plugin, $_logName)) {
 						jeedom::cleanFileSystemRight();
 					}
 				}
 			}
 		}
-		log::add($_logName, 'info', __('[DEP-INSTALL] >>>> Fin des dépendances <<<<', __FILE__));
+		log::add($_logName, 'info', '[DEP-INSTALL] >>>> Dependencies end <<<<');
 		break;
     default:
         help();
@@ -123,10 +121,10 @@ function help(): void {
  * Installe ou met à jour SSH Manager depuis la même source et la même branche que Monitoring. Un échec est journalisé
  * en erreur et signalé dans le centre de messages.
  *
- * @param string $_action « installé » ou « mis à jour », pour le message d'échec
+ * @param bool $_isUpdate mise à jour (true) ou installation (false), pour le message d'échec
  * @return bool réussite
  */
-function installSSHManager(update $_pluginSource, string $_sourceType, string $_sourceVersion, string $_logName, string $_action): bool {
+function installSSHManager(update $_pluginSource, string $_sourceType, string $_sourceVersion, string $_logName, bool $_isUpdate): bool {
 	try {
 		$_pluginToInstall = update::byLogicalId('sshmanager');
 		if (!is_object($_pluginToInstall)) {
@@ -145,9 +143,9 @@ function installSSHManager(update $_pluginSource, string $_sourceType, string $_
 		$_pluginToInstall->doUpdate();
 		return true;
 	} catch (\Throwable $e) {
-		$_failure = 'SSH Manager n\'a pas pu être ' . $_action . ' : ' . Monitoring::maskSecrets($e->getMessage());
-		log::add($_logName, 'error', '[DEP-INSTALL] ' . $_failure);
-		message::add('Monitoring', $_failure);
+		$_error = Monitoring::maskSecrets($e->getMessage());
+		log::add($_logName, 'error', '[DEP-INSTALL] SSH Manager could not be ' . ($_isUpdate ? 'updated' : 'installed') . ' (error: ' . $_error . ')');
+		message::add('Monitoring', sprintf($_isUpdate ? __('SSH Manager n\'a pas pu être mis à jour : %s', __FILE__) : __('SSH Manager n\'a pas pu être installé : %s', __FILE__), $_error));
 		return false;
 	}
 }
@@ -160,10 +158,10 @@ function installSSHManager(update $_pluginSource, string $_sourceType, string $_
 function activateSSHManager(plugin $_plugin, string $_logName): bool {
 	try {
 		$_plugin->setIsEnable(1, true, true);
-		log::add($_logName, 'info', '[DEP-INSTALL] Le plugin SSHManager est maintenant activé');
+		log::add($_logName, 'info', '[DEP-INSTALL] SSH Manager plugin now enabled');
 		return true;
 	} catch (\Throwable $e) {
-		log::add($_logName, 'error', '[DEP-INSTALL] Le plugin SSHManager n\'a pas pu être activé : ' . Monitoring::maskSecrets($e->getMessage()));
+		log::add($_logName, 'error', '[DEP-INSTALL] SSH Manager plugin could not be enabled (error: ' . Monitoring::maskSecrets($e->getMessage()) . ')');
 		return false;
 	}
 }

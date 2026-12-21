@@ -53,9 +53,21 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 - Les logs sont partagés pour le support : `Monitoring::maskSecrets()` masque les identifiants d'une URL, les jetons `Bearer` et la valeur des clés sensibles (clé API, token, mot de passe). Tout message d'exception écrit dans le log ou dans un message passe par elle, ainsi que les commandes exécutées et leurs résultats (`execSRV`, `execSSH`). Une nouvelle donnée sensible s'ajoute à ses règles, avec un cas dans `tests/Unit/MaskSecretsTest.php`.
 - En mode distant, une commande personnalisée utilise les mots-clés de l'hôte (`#password#`, `#username#`, `#host#`, `#port#`) : la commande journalisée garde le mot-clé, SSH Manager le remplace à l'envoi.
 
+## Langue des messages
+
+Le plugin est international : seule l'interface est traduite ; le journal est en anglais, court et technique, pour se retrouver tel quel dans le code.
+
+| Texte | Langue |
+| --- | --- |
+| **Interface** : pages et fenêtres (`{{…}}`), noms des commandes créées (`postSave()`), textes affichés par le widget, refus d'une sauvegarde (`preSave()`), erreur d'une commande lancée depuis le dashboard ou un scénario (`MonitoringCmd::execute()`), centre de messages (`message::add`) | traduit : texte source en français, `__('…', __FILE__)` |
+| **Journal** (`log::add`), tous niveaux, `install.php` et `Monitoringcli.php` compris, et message d'une exception qui ne va qu'au journal | anglais, jamais traduit |
+| **Textes externes** : système, SSH Manager, Core, sortie de la commande | jamais traduits ni reformulés, cités tels quels |
+
+Une même information a donc deux textes, un par lecteur : `invalidTimeout()` donne le motif en anglais pour le journal, `preSave()` affiche sa propre phrase traduite. Chaque phrase traduite est écrite en clair dans un `__('…')` : l'outil de traduction ne relève que les textes littéraux.
+
 ## Conventions de code
 
-- Code en anglais et camelCase ; snake_case hérité du Core toléré (`deamon_start`, `dependancy_info`…). Commentaires, logs et labels UI en français.
+- Code en anglais et camelCase ; snake_case hérité du Core toléré (`deamon_start`, `dependancy_info`…). Commentaires et labels UI en français ; logs en anglais (voir « Langue des messages »).
 - Accolades style K&R. Indentation : garder celle du fichier modifié, sans reformatage massif.
 - Ne jamais réimplémenter une fonction du Core Jeedom (`log::add`, `config::byKey`, `eqLogic::byType`, `jeedom::getTmpFolder`…) : chercher d'abord dans `../Jeedom/core`.
 - Chaînes traduisibles : `__('...', __FILE__)` en PHP, `{{...}}` dans les templates `desktop/php`. Rédiger en français uniquement.

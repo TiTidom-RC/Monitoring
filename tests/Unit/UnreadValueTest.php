@@ -63,12 +63,12 @@ final class UnreadValueTest extends MonitoringTestCase {
         $this->assertArrayNotHasKey('memory', $values);
         $this->assertArrayHasKey('hdd_free_percent', $values, 'les autres valeurs sont publiées');
         $this->collect(['Memory' => '']);
-        $this->assertSame(['[Équipement][VALUES] Mémoire : pas de valeur à ce relevé, la dernière valeur est gardée'], $this->stateLogs());
+        $this->assertSame(['[Équipement][VALUES] Memory: no value on this collection, last value kept'], $this->stateLogs());
 
         $this->assertArrayHasKey('memory_available_percent', $this->collect());
         $this->assertSame([
-            '[Équipement][VALUES] Mémoire : pas de valeur à ce relevé, la dernière valeur est gardée',
-            '[Équipement][VALUES] Mémoire : valeur de nouveau relevée',
+            '[Équipement][VALUES] Memory: no value on this collection, last value kept',
+            '[Équipement][VALUES] Memory: value read again',
         ], $this->stateLogs());
     }
 
@@ -85,7 +85,7 @@ final class UnreadValueTest extends MonitoringTestCase {
         $values = $this->collect(['Perso1' => '']);
         $this->assertArrayNotHasKey('perso1', $values);
         $this->assertArrayNotHasKey('perso2', $values);
-        $this->assertSame(['[Équipement][VALUES] Perso1 : pas de valeur, commandes non mises à jour'], $this->logMessagesContaining('Perso', 'Monitoring', 'debug'));
+        $this->assertSame(['[Équipement][VALUES] Perso1: no value, commands not updated'], $this->logMessagesContaining('Perso', 'Monitoring', 'debug'));
     }
 
     public function testNoSwapPublishesNoPercentage(): void {

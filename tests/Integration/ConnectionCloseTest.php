@@ -19,6 +19,6 @@ final class ConnectionCloseTest extends MonitoringTestCase {
 
         $this->assertSame(['[Hôte distant][SSH-CNX] Connection :: OK'], $this->logMessagesContaining('[SSH-CNX] Connection', 'Monitoring'));
         $this->assertCount(1, $this->logMessagesContaining('Erreur de test (getRemoteArchKeys)', 'Monitoring', 'error'));
-        $this->assertSame(['[Hôte distant][SSH-CNX] Connexion SSH fermée'], $this->logMessagesContaining('Connexion SSH fermée', 'Monitoring'));
+        $this->assertSame(['[Hôte distant][SSH-CNX] SSH connection closed'], $this->logMessagesContaining('SSH connection closed', 'Monitoring'));
     }
 }

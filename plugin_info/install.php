@@ -28,7 +28,7 @@ function Monitoring_install(): void {
     config::save('pluginBranch', $pluginBranch, 'Monitoring');
 
     message::removeAll('Monitoring', 'install');
-    message::add('Monitoring', 'Installation du plugin Monitoring :: v' . $pluginVersion, '', 'install');
+    message::add('Monitoring', sprintf(__('Installation du plugin Monitoring :: v%s', __FILE__), $pluginVersion), '', 'install');
 
     $cron = cron::byClassAndFunction('Monitoring', 'pull');
     if (!is_object($cron)) {
@@ -73,26 +73,9 @@ function Monitoring_update(): void {
     $pluginBranch = Monitoring::getPluginBranch();
     config::save('pluginBranch', $pluginBranch, 'Monitoring');
 
-    // Check Version of the plugin
-    log::add('Monitoring', 'debug', '[UPDATE_CHECK] Vérification des versions :: ' . jeedom::version() . ' vs ' . '4.4' . ' :: ' . version_compare(jeedom::version(), '4.4'));
-    if (version_compare(jeedom::version(), '4.4', '<')) {
-        if (config::byKey('disableUpdateMsg', 'Monitoring', '0') == '0') {
-            message::removeAll('Monitoring');
-            message::add('Monitoring', 'Mise à jour du plugin Monitoring :: v' . $pluginVersion, 'update');    
-        }
-        event::add('jeedom::alert', [
-            'level' => 'danger',
-            'title' => __('[Plugin :: Monitoring] Attention - Version Jeedom !', __FILE__),
-            'message' => __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4".<br />Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités.<br /><br />En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__),
-        ]);
-        // message::add('Monitoring', __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4".<br /><br />Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités.<br /><br />En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__), 'update');
-        log::add('Monitoring', 'warning', __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4". Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités. En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__));
-    }
-    else {
-        if (config::byKey('disableUpdateMsg', 'Monitoring', '0') == '0') {
-            message::removeAll('Monitoring');
-            message::add('Monitoring', 'Mise à jour du plugin Monitoring :: v' . $pluginVersion, 'update');
-        }
+    if (config::byKey('disableUpdateMsg', 'Monitoring', '0') == '0') {
+        message::removeAll('Monitoring');
+        message::add('Monitoring', sprintf(__('Mise à jour du plugin Monitoring :: v%s', __FILE__), $pluginVersion), 'update');
     }
 
     // Check Cron(s)
@@ -218,20 +201,20 @@ function Monitoring_update(): void {
                 exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
                 if ($returnVar !== 0) {
                     $cleanupErrors++;
-                    log::add('Monitoring', 'warning', '[CLEANUP_KO] Echec suppression "' . $path . '" (Code: ' . $returnVar . ') : ' . implode(' ', $output));
+                    log::add('Monitoring', 'warning', '[CLEANUP_KO] Cannot remove "' . $path . '" (exit code ' . $returnVar . ', error: ' . implode(' ', $output) . ')');
                 } else {
                     $cleanupRemoved++;
-                    log::add('Monitoring', 'info', '[CLEANUP_OK] Chemin supprimé : ' . $path);
+                    log::add('Monitoring', 'info', '[CLEANUP_OK] Path removed: ' . $path);
                 }
             }
         }
-        $cleanupSummary = count($pathsToRemove) . ' chemin(s) vérifié(s), ' . $cleanupRemoved . ' supprimé(s)';
+        $cleanupSummary = count($pathsToRemove) . ' path(s) checked, ' . $cleanupRemoved . ' removed';
         if ($cleanupErrors > 0) {
-            $cleanupSummary .= ', ' . $cleanupErrors . ' erreur(s)';
+            $cleanupSummary .= ', ' . $cleanupErrors . ' error(s)';
         }
         log::add('Monitoring', 'debug', '[CLEANUP] ' . $cleanupSummary);
     } catch (Exception $e) {
-        log::add('Monitoring', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . Monitoring::maskSecrets($e->getMessage()));
+        log::add('Monitoring', 'warning', '[CLEANUP_KO] Cleanup failed (error: ' . Monitoring::maskSecrets($e->getMessage()) . ')');
     }
 }
 

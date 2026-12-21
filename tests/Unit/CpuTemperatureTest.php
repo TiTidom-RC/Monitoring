@@ -28,7 +28,7 @@ final class CpuTemperatureTest extends MonitoringTestCase {
             ['cpu_temp' => '64000', 'cpu_temp_id' => 2],
             $this->monitoring->getCPUTemp([1 => ['file', $this->dir . '/acpitz'], 2 => ['file', $this->dir . '/coretemp']], 'Équipement')
         );
-        $this->assertSame(['[Équipement][CPUTemp] CPUTemp-1 : valeur écartée (-263200, hors de -40 à 150 °C)'], $this->logMessagesContaining('valeur écartée', 'Monitoring', 'debug'));
+        $this->assertSame(['[Équipement][CPUTemp] CPUTemp-1: value discarded (-263200, outside -40 to 150 °C)'], $this->logMessagesContaining('value discarded', 'Monitoring', 'debug'));
     }
 
     public function testOnlyAberrantValuesGiveNoTemperature(): void {

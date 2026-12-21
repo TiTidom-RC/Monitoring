@@ -59,7 +59,7 @@ final class SettingsTest extends MonitoringTestCase {
 
     #[\PHPUnit\Framework\Attributes\DataProvider('invalidTimeouts')]
     public function testInvalidTimeoutIsRefused(int|string $value): void {
-        $this->assertSame('Timeout SRV invalide (' . $value . ') : un nombre entier de secondes, 0 ou plus, est attendu', \Monitoring::invalidTimeout($value));
+        $this->assertSame('Invalid SRV timeout (' . $value . '): whole number of seconds, 0 or more, expected', \Monitoring::invalidTimeout($value));
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('validInterfaceNames')]
@@ -69,7 +69,7 @@ final class SettingsTest extends MonitoringTestCase {
 
     #[\PHPUnit\Framework\Attributes\DataProvider('invalidInterfaceNames')]
     public function testInvalidInterfaceNameIsRefused(string $name): void {
-        $this->assertSame('Nom de carte réseau invalide (' . $name . ') : 1 à 15 caractères parmi lettres, chiffres, _ . @ -', \Monitoring::invalidInterfaceName($name));
+        $this->assertSame('Invalid network interface name (' . $name . '): 1 to 15 characters among letters, digits, _ . @ -', \Monitoring::invalidInterfaceName($name));
     }
 
     public function testSaveRefusesEveryInvalidValue(): void {
@@ -106,9 +106,9 @@ final class SettingsTest extends MonitoringTestCase {
         $this->assertSame('', $probe->getConfiguration('cartereseauautre', ''));
         $this->assertSame('eth1, eth3', $probe->getConfiguration('multi_if_list'));
         $this->assertSame([
-            '[Hôte][UPDATE] Timeout SRV invalide (abc) : un nombre entier de secondes, 0 ou plus, est attendu : valeur retirée (30 s par défaut)',
-            '[Hôte][UPDATE] Nom de carte réseau invalide ($(id)) : 1 à 15 caractères parmi lettres, chiffres, _ . @ - : valeur retirée (carte réseau détectée automatiquement)',
-            '[Hôte][UPDATE] Nom de carte réseau invalide (eth 2) : 1 à 15 caractères parmi lettres, chiffres, _ . @ - : retiré des cartes réseau supplémentaires',
+            '[Hôte][UPDATE] Invalid SRV timeout (abc): whole number of seconds, 0 or more, expected - value removed (default: 30 s)',
+            '[Hôte][UPDATE] Invalid network interface name ($(id)): 1 to 15 characters among letters, digits, _ . @ - - value removed (network interface detected automatically)',
+            '[Hôte][UPDATE] Invalid network interface name (eth 2): 1 to 15 characters among letters, digits, _ . @ - - removed from additional network interfaces',
         ], $this->logMessages('Monitoring', 'info'));
         $probe->preSave();
     }
@@ -129,7 +129,7 @@ final class SettingsTest extends MonitoringTestCase {
 
         $this->assertSame(30, (new \ReflectionMethod($probe, 'localTimeout'))->invoke($probe));
         $this->assertSame(
-            ['[Jeedom][LOCAL-EXEC] Timeout SRV invalide (abc) : un nombre entier de secondes, 0 ou plus, est attendu : 30 s utilisées'],
+            ['[Jeedom][LOCAL-EXEC] Invalid SRV timeout (abc): whole number of seconds, 0 or more, expected - using 30 s'],
             $this->logMessages('Monitoring', 'warning')
         );
     }

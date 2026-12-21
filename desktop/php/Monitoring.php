@@ -7,21 +7,6 @@ $plugin = plugin::byId('Monitoring');
 sendVarToJS('eqType', $plugin->getId());
 $eqLogics = eqLogic::byType($plugin->getId());
 
-if (version_compare(jeedom::version(), '4.4', '<')) {
-    $updateMon = update::byLogicalId('Monitoring');
-    if (is_object($updateMon)) {
-        $_doNotUpdate = $updateMon->getConfiguration('doNotUpdate', 0);
-        if ($_doNotUpdate == 0) {
-            event::add('jeedom::alert', [
-                'level' => 'danger',
-                'title' => __('[Plugin :: Monitoring] Attention - Version Jeedom !', __FILE__),
-                'message' => __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4".<br />Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités.<br /><br />En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__),
-            ]);
-            log::add('Monitoring', 'warning', __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4". Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités. En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__));
-        }
-    }
-}
-
 ?>
 
 <style>
@@ -427,7 +412,7 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
     if (class_exists('sshmanager')) {
         include_file('desktop', 'sshmanager.helper', 'js', 'sshmanager'); 
     } else {
-        log::add('Monitoring', 'error', __('[PLUGIN] Impossible de charger le fichier sshmanager.helper.js (Vérifiez les dépendances)', __FILE__));
+        log::add('Monitoring', 'error', '[PLUGIN] Cannot load sshmanager.helper.js (check dependencies)');
     }
 ?>
 <!-- Inclusion du fichier javascript du plugin (dossier, nom_du_fichier, extension_du_fichier, id_du_plugin) -->

@@ -73,14 +73,14 @@ class Monitoring extends eqLogic {
 		$_logName = __CLASS__ . '_update';
 		config::save('lastDependancyInstallTime', date('Y-m-d H:i:s'), plugin::byId('Monitoring')->getId());
 
-		log::add($_logName, 'info', __('[DEP-INSTALL] >>>> Début des dépendances <<<<', __FILE__));
+		log::add($_logName, 'info', '[DEP-INSTALL] >>>> Dependencies start <<<<');
 		try {
 			$result = shell_exec('php ' . __DIR__ . '/../php/Monitoringcli.php' . ' depinstall ' . $_logName . ' 2>&1 &');
 			if (!empty($result)) {
-				log::add($_logName, 'debug', __('[DEP-INSTALL] Résultat des dépendances :: ', __FILE__) . $result);
+				log::add($_logName, 'debug', '[DEP-INSTALL] Dependencies result :: ' . $result);
 			}
 		} catch (Exception $e) {
-			log::add($_logName, 'error', __('[DEP-INSTALL] Erreur lors de l\'installation des dépendances :: ', __FILE__) . self::maskSecrets($e->getMessage()));
+			log::add($_logName, 'error', '[DEP-INSTALL] Dependencies installation error :: ' . self::maskSecrets($e->getMessage()));
 		}
         return ['log' => log::getPathToLog($_logName)];
     }
@@ -109,49 +109,50 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * SSH Manager 2.0 installé et activé, nécessaire aux équipements distants.
-	 *
-	 * @return string|null motif traduit s'il manque (absent, non activé, version antérieure à la 2.0), sinon null
-	 */
-	/**
 	 * Délai des commandes locales (« Timeout SRV ») : un nombre entier de secondes, 0 ou plus (0 : sans délai), ou vide
 	 * (30 s par défaut). Valeur insérée dans chaque commande locale.
 	 *
-	 * @return string|null motif du refus, null si la valeur est valide
+	 * @return string|null motif du refus (journal, en anglais), null si la valeur est valide
 	 */
 	public static function invalidTimeout(int|string $value): ?string {
 		if ($value === '' || (is_int($value) ? $value >= 0 : preg_match('/^\d+$/', $value) === 1)) {
 			return null;
 		}
-		return sprintf(__('Timeout SRV invalide (%s) : un nombre entier de secondes, 0 ou plus, est attendu', __FILE__), $value);
+		return sprintf('Invalid SRV timeout (%s): whole number of seconds, 0 or more, expected', $value);
 	}
 
 	/**
 	 * Nom d'une carte réseau : 1 à 15 caractères (longueur maximale sous Linux et FreeBSD) parmi lettres, chiffres,
 	 * « _ », « . », « @ » et « - ». Nom inséré dans les commandes de relevé.
 	 *
-	 * @return string|null motif du refus, null si le nom est valide
+	 * @return string|null motif du refus (journal, en anglais), null si le nom est valide
 	 */
 	public static function invalidInterfaceName(string $name): ?string {
 		if (preg_match('/^[A-Za-z0-9_.@-]{1,15}$/', $name) === 1) {
 			return null;
 		}
-		return sprintf(__('Nom de carte réseau invalide (%s) : 1 à 15 caractères parmi lettres, chiffres, _ . @ -', __FILE__), $name);
+		return sprintf('Invalid network interface name (%s): 1 to 15 characters among letters, digits, _ . @ -', $name);
 	}
 
 	/**
 	 * Refuse la sauvegarde d'un délai ou d'un nom de carte réseau invalide.
 	 */
 	public function preSave(): void {
-		$errors = [self::invalidTimeout($this->getConfiguration('timeoutsrv', ''))];
+		$errors = [];
+		$timeout = $this->getConfiguration('timeoutsrv', '');
+		if (self::invalidTimeout($timeout) !== null) {
+			$errors[] = sprintf(__('Timeout SRV invalide (%s) : un nombre entier de secondes, 0 ou plus, est attendu', __FILE__), $timeout);
+		}
+		$names = self::interfaceNames($this->getConfiguration('multi_if_list', ''));
 		$networkCard = trim($this->getConfiguration('cartereseauautre', ''));
 		if ($networkCard !== '') {
-			$errors[] = self::invalidInterfaceName($networkCard);
+			array_unshift($names, $networkCard);
 		}
-		foreach (self::interfaceNames($this->getConfiguration('multi_if_list', '')) as $name) {
-			$errors[] = self::invalidInterfaceName($name);
+		foreach ($names as $name) {
+			if (self::invalidInterfaceName($name) !== null) {
+				$errors[] = sprintf(__('Nom de carte réseau invalide (%s) : 1 à 15 caractères parmi lettres, chiffres, _ . @ -', __FILE__), $name);
+			}
 		}
-		$errors = array_values(array_filter($errors));
 		if (!empty($errors)) {
 			throw new Exception(implode('<br>', $errors));
 		}
@@ -168,7 +169,7 @@ class Monitoring extends eqLogic {
 		$timeout = $this->getConfiguration('timeoutsrv', '');
 		if (self::invalidTimeout($timeout) !== null) {
 			$this->setConfiguration('timeoutsrv', '');
-			log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidTimeout($timeout) . ' : valeur retirée (30 s par défaut)');
+			log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidTimeout($timeout) . ' - value removed (default: 30 s)');
 			$changed = true;
 		}
 		$networkCard = trim($this->getConfiguration('cartereseauautre', ''));
@@ -177,14 +178,14 @@ class Monitoring extends eqLogic {
 			if ($this->getConfiguration('cartereseau') == 'netautre') {
 				$this->setConfiguration('cartereseau', 'netauto');
 			}
-			log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidInterfaceName($networkCard) . ' : valeur retirée (carte réseau détectée automatiquement)');
+			log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidInterfaceName($networkCard) . ' - value removed (network interface detected automatically)');
 			$changed = true;
 		}
 		$names = self::interfaceNames($this->getConfiguration('multi_if_list', ''));
 		$validNames = array_values(array_filter($names, fn(string $name) => self::invalidInterfaceName($name) === null));
 		if (count($validNames) !== count($names)) {
 			foreach (array_diff($names, $validNames) as $name) {
-				log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidInterfaceName($name) . ' : retiré des cartes réseau supplémentaires');
+				log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidInterfaceName($name) . ' - removed from additional network interfaces');
 			}
 			$this->setConfiguration('multi_if_list', implode(', ', $validNames));
 			$changed = true;
@@ -201,18 +202,23 @@ class Monitoring extends eqLogic {
 		return array_values(array_filter(array_map('trim', explode(',', $list)), fn(string $name) => $name !== ''));
 	}
 
+	/**
+	 * SSH Manager 2.0 installé et activé, nécessaire aux équipements distants.
+	 *
+	 * @return string|null motif (journal, en anglais) s'il manque (absent, non activé, version antérieure à la 2.0), sinon null
+	 */
 	public static function sshManagerMissing(): ?string {
 		try {
 			$plugin = plugin::byId('sshmanager');
 		} catch (\Throwable) {
-			return __('Le plugin SSH Manager n\'est pas installé', __FILE__);
+			return 'SSH Manager plugin not installed';
 		}
 		if (!$plugin->isActive()) {
-			return __('Le plugin SSH Manager n\'est pas activé', __FILE__);
+			return 'SSH Manager plugin not enabled';
 		}
 		// Version des méthodes publiques de SSH Manager (contrat), absente avant la 2.0
 		if (!class_exists('sshmanager') || !defined('sshmanager::VERSION') || sshmanager::VERSION < 2) {
-			return sprintf(__('SSH Manager 2.0 minimum est nécessaire (version installée : %s)', __FILE__), config::byKey('pluginVersion', 'sshmanager', 'N/A'));
+			return sprintf('SSH Manager 2.0 or later required (installed version: %s)', config::byKey('pluginVersion', 'sshmanager', 'N/A'));
 		}
 		return null;
 	}
@@ -225,14 +231,14 @@ class Monitoring extends eqLogic {
 				$randomDelay = rand(0, 15);
 				if ($randomDelay > 0) {
 					sleep($randomDelay);
-					log::add('Monitoring', 'debug', '[PULL] Démarrage après délai de ' . $randomDelay . 's');
+					log::add('Monitoring', 'debug', '[PULL] Start after a delay of ' . $randomDelay . ' s');
 				}
 			}
 			
 			$mem_stats = config::byKey('configStatsMemDistants', 'Monitoring', '0') == '1' ? true : false;
 			if ($mem_stats) {
 				$mem_start_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[PULL] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[PULL] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' KB');
 			}
 			/** @var Monitoring $Monitoring */
 			foreach (eqLogic::byType('Monitoring', true) as $Monitoring) {
@@ -240,25 +246,25 @@ class Monitoring extends eqLogic {
 					try {
 						$cronState = $Monitoring->getCmd(null, 'cron_status');
 						if (is_object($cronState) && (string) $cronState->execCmd() === '0') {
-							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Pull (15min) :: En Pause');
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Pull (15min) :: paused');
 						} else {
-							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Lancement (15min)');
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Start (15min)');
 							$Monitoring->getInformations();
 							if ($mem_stats) {
 								$mem_cycle_usage = memory_get_usage();
 								$mem_cycle_peak = memory_get_peak_usage();
-								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
 							}
 							$Monitoring->refreshWidget();
 						}
 					} catch (\Throwable $e) {
-						log::add('Monitoring', 'error', '[' . $Monitoring->getName() .'][PULL] Erreur :: ' . self::maskSecrets($e->getMessage()));
+						log::add('Monitoring', 'error', '[' . $Monitoring->getName() .'][PULL] Error :: ' . self::maskSecrets($e->getMessage()));
 					}
 				}
 			}
 			if ($mem_stats) {
 				$mem_end_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[PULL] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' Ko | Conso :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[PULL] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' KB | Used :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' KB');
 			}
 		}
 	}
@@ -271,14 +277,14 @@ class Monitoring extends eqLogic {
 				$randomDelay = rand(0, 15);
 				if ($randomDelay > 0) {
 					sleep($randomDelay);
-					log::add('Monitoring', 'debug', '[PULLLOCAL] Démarrage après délai de ' . $randomDelay . 's');
+					log::add('Monitoring', 'debug', '[PULLLOCAL] Start after a delay of ' . $randomDelay . ' s');
 				}
 			}
 			
 			$mem_stats = config::byKey('configStatsMemLocal', 'Monitoring', '0') == '1' ? true : false;
 			if ($mem_stats) {
 				$mem_start_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[PULLLOCAL] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[PULLLOCAL] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' KB');
 			}
 
 			/** @var Monitoring $Monitoring */
@@ -287,25 +293,25 @@ class Monitoring extends eqLogic {
 					try {
 						$cronState = $Monitoring->getCmd(null, 'cron_status');
 						if (is_object($cronState) && (string) $cronState->execCmd() === '0') {
-							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] PullLocal (1min) :: En Pause');
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] PullLocal (1min) :: paused');
 						} else {
-							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] Lancement (1min)');
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] Start (1min)');
 							$Monitoring->getInformations();
 							if ($mem_stats) {
 								$mem_cycle_usage = memory_get_usage();
 								$mem_cycle_peak = memory_get_peak_usage();
-								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLLOCAL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLLOCAL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
 							}
 							$Monitoring->refreshWidget();
 						}
 					} catch (\Throwable $e) {
-						log::add('Monitoring', 'error', '[' . $Monitoring->getName() .'][PULLLOCAL] Erreur :: ' . self::maskSecrets($e->getMessage()));
+						log::add('Monitoring', 'error', '[' . $Monitoring->getName() .'][PULLLOCAL] Error :: ' . self::maskSecrets($e->getMessage()));
 					}
 				}
 			}
 			if ($mem_stats) {
 				$mem_end_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[PULLLOCAL] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' Ko | Conso :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[PULLLOCAL] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' KB | Used :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' KB');
 			}
 		}
 	}
@@ -322,11 +328,11 @@ class Monitoring extends eqLogic {
 		$Monitoring = Monitoring::byId($_options['Monitoring_Id']);
 		if ($Monitoring instanceof Monitoring) {
 			if ($mem_stats) {
-				log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' KB');
 			}
 			$cronState = $Monitoring->getCmd(null, 'cron_status');
 			if (is_object($cronState) && (string) $cronState->execCmd() === '0') {
-				log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Pull (Custom) :: En Pause');
+				log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Pull (Custom) :: paused');
 			} else {
 				// Délai aléatoire de 0 à 15 secondes pour éviter les exécutions simultanées
 				if (config::byKey('configRandomDelay', 'Monitoring', '0') == '1') {
@@ -334,21 +340,21 @@ class Monitoring extends eqLogic {
 					if ($randomDelay > 0) {
 						sleep($randomDelay);
 					}
-					log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Lancement (Custom) après délai de ' . $randomDelay . 's');
+					log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Start (Custom) after a delay of ' . $randomDelay . ' s');
 				} else {
-					log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Lancement (Custom)');
+					log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Start (Custom)');
 				}
 				$Monitoring->getInformations();
 				if ($mem_stats) {
 					$mem_cycle_usage = memory_get_usage();
 					$mem_cycle_peak = memory_get_peak_usage();
-					log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+					log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
 				}
 				$Monitoring->refreshWidget();
 			}
 			if ($mem_stats) {
 				$mem_end_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' Ko | Conso :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' KB | Used :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' KB');
 			}
 		}
 	}
@@ -362,7 +368,7 @@ class Monitoring extends eqLogic {
 	public static function pullAfterSave(mixed $_options): void {
 		$Monitoring = Monitoring::byId($_options['Monitoring_Id']);
 		if ($Monitoring instanceof Monitoring && $Monitoring->getIsEnable()) {
-			log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLAFTERSAVE] Lancement (après sauvegarde)');
+			log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLAFTERSAVE] Start (after save)');
 			$Monitoring->getInformations();
 			$Monitoring->refreshWidget();
 		}
@@ -2216,9 +2222,9 @@ class Monitoring extends eqLogic {
 		// Collecte dans une tâche à part : la sauvegarde n'attend pas l'équipement (connexion, commandes)
 		if ($this->getIsEnable()) {
 			utils::executeAsync(__CLASS__, 'pullAfterSave', ['Monitoring_Id' => (int) $this->getId()]);
-			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Collecte lancée en arrière-plan');
+			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Collection started in background');
 		} else {
-			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Equipement désactivé : pas de collecte');
+			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Equipment disabled: no collection');
 		}
 	}
 
@@ -2523,7 +2529,7 @@ class Monitoring extends eqLogic {
 
 		if ($this->getConfiguration('linux_use_temp_cmd')) {
 			$cpu_temp_cmd = $this->getconfiguration('linux_temp_cmd');
-			log::add('Monitoring','debug', '['. $equipement .']['. ($localoudistant == 'local' ? 'LOCAL' : 'SSH-EXEC') .'] Commande Température (Custom) :: ' . str_replace("\r\n", "\\r\\n", $cpu_temp_cmd));	
+			log::add('Monitoring','debug', '['. $equipement .']['. ($localoudistant == 'local' ? 'LOCAL' : 'SSH-EXEC') .'] Temperature command (Custom) :: ' . str_replace("\r\n", "\\r\\n", $cpu_temp_cmd));	
 			$cpu_temp = trim($cpu_temp_cmd) !== '' ? ($localoudistant == 'local' ? $this->execSRV($cpu_temp_cmd, 'CPUTemp-Custom', true, $cmd_delay) : $this->execSSH($hostId, $cpu_temp_cmd, 'CPUTemp-Custom', $cmd_delay)) : '';
 			$result['cpu_temp_id'] = 'KO';
 			if (!empty($cpu_temp) && $this->isPlausibleTemp($cpu_temp, $equipement, 'CPUTemp-Custom')) {
@@ -2569,7 +2575,7 @@ class Monitoring extends eqLogic {
 			$previous = $states[$label] ?? null;
 			if ($read) {
 				if ($previous === false) {
-					log::add('Monitoring', 'info', '[' . $equipement . '][VALUES] ' . $label . ' : valeur de nouveau relevée');
+					log::add('Monitoring', 'info', '[' . $equipement . '][VALUES] ' . $label . ': value read again');
 				}
 				$states[$label] = true;
 				continue;
@@ -2578,9 +2584,9 @@ class Monitoring extends eqLogic {
 				unset($dataresult[$key], $stats[$key]);
 			}
 			if ($previous === true) {
-				log::add('Monitoring', 'warning', '[' . $equipement . '][VALUES] ' . $label . ' : pas de valeur à ce relevé, la dernière valeur est gardée');
+				log::add('Monitoring', 'warning', '[' . $equipement . '][VALUES] ' . $label . ': no value on this collection, last value kept');
 			} else {
-				log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] ' . $label . ' : pas de valeur, commandes non mises à jour');
+				log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] ' . $label . ': no value, commands not updated');
 			}
 			$states[$label] = false;
 		}
@@ -2597,7 +2603,7 @@ class Monitoring extends eqLogic {
 		if ($celsius >= -40 && $celsius <= 150) {
 			return true;
 		}
-		log::add('Monitoring', 'debug', '[' . $equipement . '][CPUTemp] ' . $source . ' : valeur écartée (' . $value . ', hors de -40 à 150 °C)');
+		log::add('Monitoring', 'debug', '[' . $equipement . '][CPUTemp] ' . $source . ': value discarded (' . $value . ', outside -40 to 150 °C)');
 		return false;
 	}
 	
@@ -2771,7 +2777,7 @@ class Monitoring extends eqLogic {
 			if (isset($optionActions[$option])) {
 				$optionActions[$option]();
 			} else {
-				log::add('Monitoring', 'error', '[' . $this->getName() . '][CmdReplace] Option inconnue :: ' . $option);
+				log::add('Monitoring', 'error', '[' . $this->getName() . '][CmdReplace] Unknown option :: ' . $option);
 			}
 		}
 	}
@@ -3293,12 +3299,12 @@ class Monitoring extends eqLogic {
 					if ($foundSubKey !== null) {
 						$result = array_merge($result, $cmdLocalSpecific[$foundSubKey]);
 					} else {
-						throw new Exception(__('Aucune commande locale disponible pour cette architecture', __FILE__) . ' (SubKey) :: ' . $subKey);
+						throw new Exception('No local command for this architecture (SubKey) :: ' . $subKey);
 					}
 				}
 				return $result;
 			} else {
-				throw new Exception(__('Aucune commande locale disponible pour cette architecture', __FILE__) . ' (Key) :: ' . $key);
+				throw new Exception('No local command for this architecture (Key) :: ' . $key);
 			}
 		} else {
 			// Distant
@@ -3322,12 +3328,12 @@ class Monitoring extends eqLogic {
 					if ($foundSubKey !== null) {
 						$result = array_merge($result, $cmdRemoteSpecific[$foundSubKey]);
 					} else {
-						throw new Exception(__('Aucune commande distante disponible pour cette architecture', __FILE__) . ' (SubKey) :: ' . $subKey);
+						throw new Exception('No remote command for this architecture (SubKey) :: ' . $subKey);
 					}
 				}
 				return $result;
 			} else {
-				throw new Exception(__('Aucune commande distante disponible pour cette architecture', __FILE__) . ' (Key) :: ' . $key);
+				throw new Exception('No remote command for this architecture (Key) :: ' . $key);
 			}
 		}	
 	}
@@ -3387,9 +3393,9 @@ class Monitoring extends eqLogic {
 	private function closeSSH(int|string $hostId): void {
 		try {
 			sshmanager::closeConnection((int) $hostId);
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] Connexion SSH fermée');
+			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] SSH connection closed');
 		} catch (\Throwable $e) {
-			log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Erreur lors de la fermeture :: ' . self::maskSecrets($e->getMessage()));
+			log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Error while closing :: ' . self::maskSecrets($e->getMessage()));
 		}
 	}
 
@@ -3405,7 +3411,7 @@ class Monitoring extends eqLogic {
 		}
 		if (!isset(self::$_invalidTimeoutLogged[$this->getId()])) {
 			self::$_invalidTimeoutLogged[$this->getId()] = true;
-			log::add('Monitoring', 'warning', '[' . $this->getName() . '][LOCAL-EXEC] ' . $error . ' : 30 s utilisées');
+			log::add('Monitoring', 'warning', '[' . $this->getName() . '][LOCAL-EXEC] ' . $error . ' - using 30 s');
 		}
 		return 30;
 	}
@@ -3426,7 +3432,7 @@ class Monitoring extends eqLogic {
 			$errorFile = tmpfile();
 			$process = proc_open($shellCmd, [1 => ['pipe', 'w'], 2 => $errorFile], $pipes);
 			if (!is_resource($process)) {
-				throw new Exception('proc_open impossible');
+				throw new Exception('proc_open failed');
 			}
 			$output = (string) stream_get_contents($pipes[1]);
 			fclose($pipes[1]);
@@ -3437,11 +3443,11 @@ class Monitoring extends eqLogic {
 
 			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd)));
 			if ($timeout > 0 && ($returnCode === 124 || $returnCode === 137)) {
-				log::add('Monitoring', 'warning', $prefix . ' :: délai de ' . $timeout . ' s dépassé, commande arrêtée');
+				log::add('Monitoring', 'warning', $prefix . ' :: timeout of ' . $timeout . ' s exceeded, command stopped');
 			} else {
 				$result = trim($output);
 				if ($returnCode !== 0) {
-					log::add('Monitoring', 'debug', $prefix . ' :: code de retour ' . $returnCode);
+					log::add('Monitoring', 'debug', $prefix . ' :: exit code ' . $returnCode);
 				}
 				if ($result !== '') {
 					log::add('Monitoring', 'debug', $prefix . ' Result :: ' . self::maskSecrets($result));
@@ -3507,7 +3513,7 @@ class Monitoring extends eqLogic {
 	public function formatAsusWRTClients(string $_clients, string $_equipement): array {
 		[$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired] = ['', 0, 0, 0, 0];
 		if (empty($_clients)) {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Erreur :: Liste Vide ');
+			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Error :: empty list');
 			return [$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired];
 		}
 
@@ -3529,10 +3535,10 @@ class Monitoring extends eqLogic {
 			$clients_str = 'Total : ' . $clients_nb . ' - WiFi 2.4Ghz : ' . $clients_wifi_2G . ' - WiFi 5GHz : ' . $clients_wifi_5G . ' - RJ45 : ' . $clients_wired;
 
 		} else {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Erreur de décodage JSON :: ' . json_last_error_msg());
+			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] JSON decoding error :: ' . json_last_error_msg());
 		}
 
-		log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Nombre de clients connectés :: ' . $clients_nb . ' (' . $clients_wifi_2G . ' WiFi 2.4GHz | ' . $clients_wifi_5G . ' WiFi 5GHz | ' . $clients_wired . ' RJ45)');
+		log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Connected clients :: ' . $clients_nb . ' (' . $clients_wifi_2G . ' WiFi 2.4GHz | ' . $clients_wifi_5G . ' WiFi 5GHz | ' . $clients_wired . ' RJ45)');
 		return [$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired];
 	}
 
@@ -3604,7 +3610,7 @@ class Monitoring extends eqLogic {
 		$network_tx = $network_tx != 0 ? round($network_tx / 1024 / 1024, 2) : 0.00;
 		$network_rx = $network_rx != 0 ? round($network_rx / 1024 / 1024, 2) : 0.00;
 
-		log::add('Monitoring', 'debug', '['. $_equipement .'][RESEAU] Carte Réseau / IP (TX - RX) :: ' . $network_name . ' / IP : ' . $network_ip . ' (' . $network .')');
+		log::add('Monitoring', 'debug', '['. $_equipement .'][NETWORK] Interface / IP (TX - RX) :: ' . $network_name . ' / IP: ' . $network_ip . ' (' . $network .')');
 		
 		$result = [$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos];
 		return $result;
@@ -3932,7 +3938,7 @@ class Monitoring extends eqLogic {
 						if (!empty($if_name)) {
 							$if_error = self::invalidInterfaceName($if_name);
 							if ($if_error !== null) {
-								log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $if_error . ' : carte non relevée');
+								log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $if_error . ' - interface not read');
 								continue;
 							}
 							$if_safe = preg_replace('/[^a-zA-Z0-9]/', '_', $if_name);
@@ -3964,7 +3970,7 @@ class Monitoring extends eqLogic {
 					$cartereseau = $this->getNetworkCard($this->getConfiguration('cartereseau'), 'remote', $hostId, $archKey);
 					$cartereseauError = $cartereseau !== '' ? self::invalidInterfaceName($cartereseau) : null;
 					if ($cartereseauError !== null) {
-						log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $cartereseauError . ' : carte non relevée');
+						log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $cartereseauError . ' - interface not read');
 					}
 					$commands = $this->getCommands($archKey, $archSubKey, $cartereseau, $cartesreseau_multi, 'remote');
 
@@ -3988,16 +3994,16 @@ class Monitoring extends eqLogic {
 					// Récupération des infos HDD
 					['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], $equipement, 'remote', $hostId, $cmd_delay);
 
-					$network_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network'], 'ReseauRXTX', $cmd_delay) : '';
-					$network_ip_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network_ip'], 'ReseauIP', $cmd_delay) : '';
+					$network_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network'], 'NetworkRXTX', $cmd_delay) : '';
+					$network_ip_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network_ip'], 'NetworkIP', $cmd_delay) : '';
 					
 					// Récupération des informations des cartes réseau supplémentaires (mode distant)
 					$multi_if_values = [];
 					if (!empty($cartesreseau_multi)) {
 						foreach ($cartesreseau_multi as $if_safe => $if_name) {
 							$multi_if_values[$if_safe] = [
-								'network_value' => $this->execSSH($hostId, $commands['network_' . $if_safe], 'ReseauRXTX_' . $if_name, $cmd_delay),
-								'network_ip_value' => $this->execSSH($hostId, $commands['network_ip_' . $if_safe], 'ReseauIP_' . $if_name, $cmd_delay)
+								'network_value' => $this->execSSH($hostId, $commands['network_' . $if_safe], 'NetworkRXTX_' . $if_name, $cmd_delay),
+								'network_ip_value' => $this->execSSH($hostId, $commands['network_ip_' . $if_safe], 'NetworkIP_' . $if_name, $cmd_delay)
 							];
 						}
 					}
@@ -4036,8 +4042,8 @@ class Monitoring extends eqLogic {
 						// Récupération de la température des cartes Wifi
 						// Pour la 2.4G, si le champ de configuration est vide, on exécute la commande par défaut sinon en remplace la valeur eth1 par celle définie dans la conf
 						// Pour la 5G, si le champ de configuration est vide, on exécute la commande par défaut sinon en remplace la valeur eth2 par celle définie dans la conf
-						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 2.4Ghz :: ' . ($this->getConfiguration('asuswrt_wifi2g_if', '') == '' ? 'eth1 (défaut)' : $this->getConfiguration('asuswrt_wifi2g_if', '')));
-						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 5Ghz :: ' . ($this->getConfiguration('asuswrt_wifi5g_if', '') == '' ? 'eth2 (défaut)' : $this->getConfiguration('asuswrt_wifi5g_if', '')));
+						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 2.4Ghz :: ' . ($this->getConfiguration('asuswrt_wifi2g_if', '') == '' ? 'eth1 (default)' : $this->getConfiguration('asuswrt_wifi2g_if', '')));
+						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 5Ghz :: ' . ($this->getConfiguration('asuswrt_wifi5g_if', '') == '' ? 'eth2 (default)' : $this->getConfiguration('asuswrt_wifi5g_if', '')));
 						$asus_wifi2g_temp_value = $this->execSSH($hostId, $this->getConfiguration('asuswrt_wifi2g_if', '') == '' ? $commands['wifi2g_temp'] : str_replace('eth1', $this->getConfiguration('asuswrt_wifi2g_if', ''), $commands['wifi2g_temp']), 'AsusWRT WiFi 2.4G Temp', $cmd_delay);
 						$asus_wifi5g_temp_value = $this->execSSH($hostId, $this->getConfiguration('asuswrt_wifi5g_if', '') == '' ? $commands['wifi5g_temp'] : str_replace('eth2', $this->getConfiguration('asuswrt_wifi5g_if', ''), $commands['wifi5g_temp']), 'AsusWRT WiFi 5G Temp', $cmd_delay);
 						$asus_wan0_ip_value = $this->execSSH($hostId, $commands['wan0_ip'], 'AsusWRT WAN IP', $cmd_delay);
@@ -4069,7 +4075,7 @@ class Monitoring extends eqLogic {
 						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] ' . implode(' | ', $synoHddLog));
 					}
 
-					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] ReseauRXTX = ' . $network_value . ' | ReseauIP = ' . $network_ip_value);
+					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] NetworkRXTX = ' . $network_value . ' | NetworkIP = ' . $network_ip_value);
 
 					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] NbCPU = ' . $cpu_nb . ' | CPUFreq = ' . $cpu_freq . ' (Id: ' . $cpu_freq_id . ') | CPUTemp = ' . $cpu_temp . ' (Id: ' . $cpu_temp_id . ')');
 
@@ -4100,7 +4106,7 @@ class Monitoring extends eqLogic {
 				$cartereseau = $this->getNetworkCard($this->getConfiguration('cartereseau'), 'local');
 				$cartereseauError = $cartereseau !== '' ? self::invalidInterfaceName($cartereseau) : null;
 				if ($cartereseauError !== null) {
-					log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $cartereseauError . ' : carte non relevée');
+					log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $cartereseauError . ' - interface not read');
 				}
 				$commands = $this->getCommands($archKey, $archSubKey, $cartereseau, $cartesreseau_multi, 'local');
 
@@ -4113,16 +4119,16 @@ class Monitoring extends eqLogic {
 				$load_avg_value = $this->execSRV($commands['load_avg'], 'LoadAverage', true, $cmd_delay);
 				$memory_value = $this->execSRV($commands['memory'], 'Memory', true, $cmd_delay);
 				$swap_value = $this->execSRV($commands['swap'], 'Swap', true, $cmd_delay);
-				$network_value = $cartereseauError === null ? $this->execSRV($commands['network'], 'ReseauRXTX', true, $cmd_delay) : '';
-				$network_ip_value = $cartereseauError === null ? $this->execSRV($commands['network_ip'], 'ReseauIP', true, $cmd_delay) : '';
+				$network_value = $cartereseauError === null ? $this->execSRV($commands['network'], 'NetworkRXTX', true, $cmd_delay) : '';
+				$network_ip_value = $cartereseauError === null ? $this->execSRV($commands['network_ip'], 'NetworkIP', true, $cmd_delay) : '';
 				
 				// Récupération des informations des cartes réseau supplémentaires (mode local)
 				$multi_if_values = [];
 				if (!empty($cartesreseau_multi)) {
 					foreach ($cartesreseau_multi as $if_safe => $if_name) {
 						$multi_if_values[$if_safe] = [
-							'network_value' => $this->execSRV($commands['network_' . $if_safe], 'ReseauRXTX_' . $if_name, true, $cmd_delay),
-							'network_ip_value' => $this->execSRV($commands['network_ip_' . $if_safe], 'ReseauIP_' . $if_name, true, $cmd_delay)
+							'network_value' => $this->execSRV($commands['network_' . $if_safe], 'NetworkRXTX_' . $if_name, true, $cmd_delay),
+							'network_ip_value' => $this->execSRV($commands['network_ip_' . $if_safe], 'NetworkIP_' . $if_name, true, $cmd_delay)
 						];
 					}
 				}
@@ -4136,7 +4142,7 @@ class Monitoring extends eqLogic {
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] ARMv = ' . $ARMv . ' | DistriName = ' . $distri_name_value . ' | DistriBits = ' . $distri_bits . ' | OsVersion = ' . $os_version_value);
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] Uptime = ' . $uptime_value . ' | LoadAverage = ' . $load_avg_value);
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] Memory = ' . $memory_value . ' | Swap = ' . $swap_value . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
-				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] ReseauRXTX = ' . $network_value . ' | ReseauIP = ' . $network_ip_value);
+				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] NetworkRXTX = ' . $network_value . ' | NetworkIP = ' . $network_ip_value);
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] NbCPU = ' . $cpu_nb . ' | CPUFreq = ' . $cpu_freq . ' (Id: ' . $cpu_freq_id . ') | CPUTemp = ' . $cpu_temp . ' (Id: ' . $cpu_temp_id . ')');
 
 				// Commandes personnalisées : seules celles qui ont une commande sont relevées (Perso1 à Perso4)
@@ -4322,14 +4328,14 @@ class Monitoring extends eqLogic {
 					// reste (publishOnlyRead)
 					$readGroups = [
 						'Uptime' => [(string) $uptime_value !== '', ['uptime', 'uptime_sec']],
-						'Charge' => [(string) $load_avg_value !== '', ['load_avg', 'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn']],
-						'Mémoire' => [(string) $memory_value !== '', ['memory', 'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_available', 'memory_free_percent', 'memory_used_percent', 'memory_available_percent']],
+						'Load' => [(string) $load_avg_value !== '', ['load_avg', 'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn']],
+						'Memory' => [(string) $memory_value !== '', ['memory', 'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_available', 'memory_free_percent', 'memory_used_percent', 'memory_available_percent']],
 						'Swap' => [(string) $swap_value !== '', ['swap', 'swap_free_percent', 'swap_used_percent', 'swap_total', 'swap_used', 'swap_free']],
-						'Réseau' => [(string) $network_value !== '', ['network', 'network_infos', 'network_tx', 'network_rx', 'network_name', 'network_ip']],
-						'Disque' => [(string) $hdd_value !== '', ['hdd', 'hdd_total', 'hdd_used', 'hdd_free', 'hdd_used_percent', 'hdd_free_percent']],
-						'Nombre de CPU' => [$cpuNbRead, ['cpu_nb', 'cpu']],
-						'Fréquence CPU' => [$cpuFreqRead, ['cpu_freq']],
-						'Température CPU' => [$cpuTempRead, ['cpu_temp']],
+						'Network' => [(string) $network_value !== '', ['network', 'network_infos', 'network_tx', 'network_rx', 'network_name', 'network_ip']],
+						'Disk' => [(string) $hdd_value !== '', ['hdd', 'hdd_total', 'hdd_used', 'hdd_free', 'hdd_used_percent', 'hdd_free_percent']],
+						'CPU count' => [$cpuNbRead, ['cpu_nb', 'cpu']],
+						'CPU frequency' => [$cpuFreqRead, ['cpu_freq']],
+						'CPU temperature' => [$cpuTempRead, ['cpu_temp']],
 					];
 					// Commandes personnalisées relevées (configurées) : valeur, statistiques et suivi de leur lecture
 					foreach ($persoValues as $persoKey => $persoValue) {
@@ -4338,7 +4344,7 @@ class Monitoring extends eqLogic {
 						$readGroups[ucfirst($persoKey)] = [$persoValue !== '', [$persoKey]];
 					}
 					foreach ($multi_if_values as $if_safe => $if_data) {
-						$readGroups['Réseau ' . $cartesreseau_multi[$if_safe]] = [(string) $if_data['network_value'] !== '', ['network_' . $if_safe, 'network_infos_' . $if_safe, 'network_tx_' . $if_safe, 'network_rx_' . $if_safe, 'network_name_' . $if_safe, 'network_ip_' . $if_safe]];
+						$readGroups['Network ' . $cartesreseau_multi[$if_safe]] = [(string) $if_data['network_value'] !== '', ['network_' . $if_safe, 'network_infos_' . $if_safe, 'network_tx_' . $if_safe, 'network_rx_' . $if_safe, 'network_name_' . $if_safe, 'network_ip_' . $if_safe]];
 					}
 					if ($isSynology) {
 						foreach (self::SYNO_VOLUMES as $volume => [$configKey, , $formatName]) {
@@ -4360,7 +4366,7 @@ class Monitoring extends eqLogic {
 					// Pas de swap (total 0) : un pourcentage n'a pas de sens, il n'est pas publié
 					if (isset($dataresult['swap_total']) && $dataresult['swap_total'] == 0) {
 						unset($dataresult['swap_free_percent'], $dataresult['swap_used_percent'], $dataresult_stats['swap_free_percent']);
-						log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] Swap : pas de swap, pourcentages non publiés');
+						log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] Swap: no swap, percentages not published');
 					}
 
 					// TODO: Évaluer la migration vers checkAndUpdateCmd() ici.
@@ -4390,7 +4396,7 @@ class Monitoring extends eqLogic {
 						}
 					}
 					if (!empty($tendanceLog)) {
-						log::add('Monitoring', 'debug', '[' . $equipement . '][getStats] Tendance :: ' . implode(' | ', $tendanceLog));
+						log::add('Monitoring', 'debug', '[' . $equipement . '][getStats] Trend :: ' . implode(' | ', $tendanceLog));
 					}
 
 				} elseif ($cnx_ssh == 'KO') {
@@ -4427,35 +4433,35 @@ class Monitoring extends eqLogic {
 						case "reboot":
 							if ($isSynology) {
 								$rebootcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -r now";
-								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-REBOOT] Lancement commande distante REBOOT');
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-REBOOT] Sending remote REBOOT command');
 							} elseif ($isQNAP) {
 								$rebootcmd = "sudo -S -p '' /sbin/reboot";
-								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-REBOOT] Lancement commande distante REBOOT');
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-REBOOT] Sending remote REBOOT command');
 							} elseif ($isAsusWRT) {
 								// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
 								$rebootcmd = "reboot";
-								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-REBOOT] Lancement commande distante REBOOT');
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-REBOOT] Sending remote REBOOT command');
 							} else {
 								$rebootcmd = "timeout 3 sudo -S -p '' reboot";
-								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-REBOOT] Lancement commande distante REBOOT');
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-REBOOT] Sending remote REBOOT command');
 							}
 							$reboot = $this->execSSH($hostId, $rebootcmd, 'Reboot');
 							break;
 						case "poweroff":
 							if ($isSynology) {
 								$poweroffcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -h now";
-								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-POWEROFF] Lancement commande distante POWEROFF');
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-POWEROFF] Sending remote POWEROFF command');
 							} elseif ($isQNAP) {
 								$poweroffcmd = "sudo -S -p '' /sbin/poweroff";
-								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-POWEROFF] Lancement commande distante POWEROFF');
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-POWEROFF] Sending remote POWEROFF command');
 							} elseif ($isAsusWRT) {
 								// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
 								// $poweroffcmd = "halt -p 2>/dev/null";
 								$poweroffcmd = "halt";
-								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-POWEROFF] Lancement commande distante POWEROFF');
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-POWEROFF] Sending remote POWEROFF command');
 							} else {
 								$poweroffcmd = "timeout 3 sudo -S -p '' poweroff";
-								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-POWEROFF] Lancement commande distante POWEROFF');
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-POWEROFF] Sending remote POWEROFF command');
 							}
 							$poweroff = $this->execSSH($hostId, $poweroffcmd, 'PowerOff');
 							break;
@@ -4464,18 +4470,18 @@ class Monitoring extends eqLogic {
 					$this->closeSSH($hostId);
 				}
 			} else {
-				log::add('Monitoring', 'error', '['. $equipement .'][SSH] Reboot/Shutdown :: Connection SSH KO');
+				log::add('Monitoring', 'error', '['. $equipement .'][SSH] Reboot/Shutdown :: SSH connection KO');
 			}
 		} elseif ($this->getConfiguration('localoudistant') == 'local' && $this->getIsEnable()) {
 			switch ($paramaction) {
 				case "reboot":
 					if ($isSynology) {
 						$rebootcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -r now";
-						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-REBOOT] Lancement commande locale REBOOT');
+						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-REBOOT] Running local REBOOT command');
 					} else {
 						// $rebootcmd = "timeout 3 sudo -S shutdown -r now 2>/dev/null";
 						$rebootcmd = "timeout 3 sudo -S -p '' reboot";
-						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-REBOOT] Lancement commande locale REBOOT');
+						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-REBOOT] Running local REBOOT command');
 					}
 					$reboot = $this->execSRV($rebootcmd, 'Reboot');
 					break;
@@ -4483,11 +4489,11 @@ class Monitoring extends eqLogic {
 					if ($isSynology) {
 						// $poweroffcmd = 'sudo /sbin/shutdown -P now >/dev/null & /sbin/shutdown -P now >/dev/null';
 						$poweroffcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -h now";
-						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-POWEROFF] Lancement commande locale POWEROFF');
+						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-POWEROFF] Running local POWEROFF command');
 					} else {
 						// $poweroffcmd = 'timeout 3 sudo -S shutdown -h now 2>/dev/null';
 						$poweroffcmd = "timeout 3 sudo -S -p '' poweroff";
-						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-POWEROFF] Lancement commande locale POWEROFF');
+						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-POWEROFF] Running local POWEROFF command');
 					}
 					$poweroff = $this->execSRV($poweroffcmd, 'PowerOff');
 					break;
@@ -4511,7 +4517,7 @@ class Monitoring extends eqLogic {
 			$_text
 		);
 		if ($text === null) {
-			return '[contenu masqué : filtrage impossible]';
+			return '[content masked: filtering failed]';
 		}
 		// Clé API, token et mot de passe : une valeur entre guillemets est masquée jusqu'au guillemet fermant (espaces et
 		// ponctuation compris), une valeur sans guillemets jusqu'au premier séparateur. « => » n'est pas un « = » et
@@ -4520,7 +4526,7 @@ class Monitoring extends eqLogic {
 			'/(?<!\[)(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd)\b["\']?\s*(?::|=(?!>))\s*)("(?:[^"\\\\]|\\\\.)+"|\'(?:[^\'\\\\]|\\\\.)+\'|[^"\'&\s,}]+)/i',
 			fn(array $m) => $m[1] . (in_array($m[2][0], ['"', "'"], true) ? $m[2][0] . 'sEcReT' . $m[2][0] : 'sEcReT'),
 			$text
-		) ?? '[contenu masqué : filtrage impossible]';
+		) ?? '[content masked: filtering failed]';
 	}
 }
 
@@ -4551,12 +4557,12 @@ class MonitoringCmd extends cmd {
 					$eqLogic->getCaseAction($paramaction);
 					break;
 				case "cron_on":
-					log::add('Monitoring', 'debug', '['. $eqLogic->getName() .'][CRON] Execution Commande :: ' . $paramaction);
+					log::add('Monitoring', 'debug', '['. $eqLogic->getName() .'][CRON] Running command :: ' . $paramaction);
 					$eqLogic->checkAndUpdateCmd('cron_status', 1);
 					$eqLogic->refreshWidget();
 					break;
 				case "cron_off":
-					log::add('Monitoring', 'debug', '['. $eqLogic->getName() .'][CRON] Execution Commande :: ' . $paramaction);
+					log::add('Monitoring', 'debug', '['. $eqLogic->getName() .'][CRON] Running command :: ' . $paramaction);
 					$eqLogic->checkAndUpdateCmd('cron_status', 0);
 					$eqLogic->refreshWidget();
 					break;

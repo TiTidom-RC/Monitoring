@@ -20,7 +20,7 @@ final class PullTest extends MonitoringTestCase {
         $this->assertSame(['Hôte en erreur', 'Hôte suivant'], MonitoringProbe::$collected);
         $this->assertSame(['Hôte suivant'], MonitoringProbe::$refreshed);
         $this->assertSame(
-            ['[Hôte en erreur][PULL] Erreur :: Erreur de test (refreshWidget)'],
+            ['[Hôte en erreur][PULL] Error :: Erreur de test (refreshWidget)'],
             $this->logMessages('Monitoring', 'error')
         );
     }
@@ -35,7 +35,7 @@ final class PullTest extends MonitoringTestCase {
         $this->assertSame(['Jeedom en erreur', 'Jeedom suivant'], MonitoringProbe::$collected);
         $this->assertSame(['Jeedom suivant'], MonitoringProbe::$refreshed);
         $this->assertSame(
-            ['[Jeedom en erreur][PULLLOCAL] Erreur :: Erreur de test (refreshWidget)'],
+            ['[Jeedom en erreur][PULLLOCAL] Error :: Erreur de test (refreshWidget)'],
             $this->logMessages('Monitoring', 'error')
         );
     }

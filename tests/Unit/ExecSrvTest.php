@@ -21,7 +21,7 @@ final class ExecSrvTest extends MonitoringTestCase {
     public function testNonZeroReturnCodeKeepsTheOutput(): void {
         // grep -c répond 0 avec le code 1 ; systemctl is-active répond « inactive » avec le code 3
         $this->assertSame('0', $this->jeedom()->execSRV('echo 0; exit 1', 'Test'));
-        $this->assertSame(['[Jeedom][LOCAL-EXEC] Test :: code de retour 1'], $this->logMessagesContaining('code de retour', 'Monitoring', 'debug'));
+        $this->assertSame(['[Jeedom][LOCAL-EXEC] Test :: exit code 1'], $this->logMessagesContaining('exit code', 'Monitoring', 'debug'));
         $this->assertSame([], $this->logMessages('Monitoring', 'error'));
     }
 
@@ -52,7 +52,7 @@ final class ExecSrvTest extends MonitoringTestCase {
         $start = microtime(true);
         $this->assertSame('', $this->jeedom('1')->execSRV('sleep 10 | cat; echo trop tard', 'Test'));
         $this->assertLessThan(5, microtime(true) - $start);
-        $this->assertSame(['[Jeedom][LOCAL-EXEC] Test :: délai de 1 s dépassé, commande arrêtée'], $this->logMessages('Monitoring', 'warning'));
+        $this->assertSame(['[Jeedom][LOCAL-EXEC] Test :: timeout of 1 s exceeded, command stopped'], $this->logMessages('Monitoring', 'warning'));
     }
 
     public function testNoTimeoutWhenDisabled(): void {
