@@ -45,18 +45,18 @@ final class MemoryCommandTest extends MonitoringTestCase {
         $this->monitoring->setName('Équipement');
     }
 
-    private static function memoryCommand(): string {
-        return (new \Monitoring())->getCommands('x86_64', '', 'eth0', [], 'local')['memory'];
+    private static function memoryCommand(string $key = 'memory'): string {
+        return (new \Monitoring())->getCommands('x86_64', '', 'eth0', [], 'local')[$key];
     }
 
     /**
      * Sortie de la commande sur le fichier donné à la place de /proc/meminfo, espaces de début et de fin retirés
-     * (execSRV, execSSH) ; $busyBox : awk de BusyBox au lieu de celui du système.
+     * (execSRV, execSSH) ; $busyBox : awk de BusyBox au lieu de celui du système ; $key : commande (memory, swap).
      */
-    private function commandOutput(string $meminfo, bool $busyBox = false): string {
+    private function commandOutput(string $meminfo, bool $busyBox = false, string $key = 'memory'): string {
         $file = tempnam(sys_get_temp_dir(), 'meminfo');
         file_put_contents($file, $meminfo === '' ? '' : $meminfo . "\n");
-        $command = str_replace(' /proc/meminfo', ' ' . escapeshellarg($file), self::memoryCommand());
+        $command = str_replace(' /proc/meminfo', ' ' . escapeshellarg($file), self::memoryCommand($key));
         if ($busyBox) {
             $command = (string) preg_replace('/^awk /', 'busybox awk ', $command);
         }
@@ -88,6 +88,20 @@ final class MemoryCommandTest extends MonitoringTestCase {
         }
         $this->assertSame(self::FIELDS_SHARED, $this->commandOutput(self::MEMINFO_SHARED, true));
         $this->assertSame(self::FIELDS_OLD_KERNEL, $this->commandOutput(self::MEMINFO_OLD_KERNEL, true));
+    }
+
+    public function testSwapCommandReadsTheSameFile(): void {
+        // Swap lu dans /proc/meminfo comme la mémoire, la même commande pour tout système Linux
+        $meminfo = self::MEMINFO_SHARED . "\nSwapTotal:       2000000 kB\nSwapFree:        1900000 kB";
+        $this->assertSame('SwapTotal: 2000000 SwapFree: 1900000', $this->commandOutput($meminfo, false, 'swap'));
+        if (trim((string) shell_exec('command -v busybox')) !== '') {
+            $this->assertSame('SwapTotal: 2000000 SwapFree: 1900000', $this->commandOutput($meminfo, true, 'swap'));
+        }
+        $this->assertSame(self::memoryCommand('swap'), $this->monitoring->getCommands('syno', '', 'eth0', [], 'remote')['swap']);
+        $this->assertSame(
+            [1953.13, 97.66, 1855.47, 5.0, 95.0, 'Total : 1.91 Go - Utilisé : 97.66 Mo - Libre : 1.81 Go'],
+            $this->monitoring->formatSwap('SwapTotal: 2000000 SwapFree: 1900000', 'Équipement')
+        );
     }
 
     public function testUsedIsWhatIsNotAvailable(): void {

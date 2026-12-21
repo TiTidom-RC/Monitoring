@@ -100,15 +100,19 @@ final class FormatTest extends MonitoringTestCase {
     public function testSwap(): void {
         $this->assertSame(
             [1953.13, 97.66, 1855.47, 5.0, 95.0, 'Total : 1.91 Go - Utilisé : 97.66 Mo - Libre : 1.81 Go'],
-            $this->monitoring->formatSwap('2000000 100000 1900000', 'Équipement')
+            $this->monitoring->formatSwap('SwapTotal: 2000000 SwapFree: 1900000', 'Équipement')
         );
         $this->assertSame(
             [0.0, 0.0, 0.0, 0.0, 0.0, 'Total : 0 Ko - Utilisé : 0 Ko - Libre : 0 Ko'],
-            $this->monitoring->formatSwap('0 0 0', 'Équipement')
+            $this->monitoring->formatSwap('SwapTotal: 0 SwapFree: 0', 'Équipement')
         );
         // Machine sans swap : de vrais 0 ; réponse illisible : non relevée
-        $this->assertNull($this->monitoring->formatSwap('1 2', 'Équipement'));
+        $this->assertNull($this->monitoring->formatSwap('SwapTotal: 2000000', 'Équipement'));
+        $this->assertNull($this->monitoring->formatSwap('2000000 100000 1900000', 'Équipement'), 'ancien format');
         $this->assertNull($this->monitoring->formatSwap('a b c', 'Équipement'));
+        // FreeBSD : swapinfo, « total utilisé libre »
+        $this->assertSame([1953.13, 97.66, 1855.47, 5.0, 95.0, 'Total : 1.91 Go - Utilisé : 97.66 Mo - Libre : 1.81 Go'], $this->monitoring->formatSwap('2000000 100000 1900000', 'Équipement', 'FreeBSD'));
+        $this->assertNull($this->monitoring->formatSwap('1 2', 'Équipement', 'FreeBSD'));
         $this->assertNull($this->monitoring->formatSwap('', 'Équipement'));
     }
 

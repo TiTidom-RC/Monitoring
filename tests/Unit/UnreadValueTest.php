@@ -89,7 +89,7 @@ final class UnreadValueTest extends MonitoringTestCase {
     }
 
     public function testNoSwapPublishesNoPercentage(): void {
-        $values = $this->collect(['Swap' => '0 0 0']);
+        $values = $this->collect(['Swap' => 'SwapTotal: 0 SwapFree: 0']);
         $this->assertSame(0.0, $values['swap_total']);
         $this->assertArrayNotHasKey('swap_free_percent', $values);
         $this->assertArrayNotHasKey('swap_used_percent', $values);

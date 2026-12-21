@@ -1401,7 +1401,8 @@ class Monitoring extends eqLogic {
 		// Ko, jamais traduites, quelle que soit la version de free), « Nom: valeur » sur une ligne ; les calculs sont faits
 		// par formatMemory()
 		$memory_command = "awk -v ORS=' ' '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable|Shmem):/ { print $1, $2 }' /proc/meminfo";
-		$swap_command = "LC_ALL=C free | awk -F':' '/Swap/ { print $2 }' | awk '{ print $1,$2,$3}'";
+		// Swap sous Linux (FreeBSD : swapinfo, plus bas) : champs de /proc/meminfo, comme la mémoire ; calculs par formatSwap()
+		$swap_command = "awk -v ORS=' ' '/^(SwapTotal|SwapFree):/ { print $1, $2 }' /proc/meminfo";
 		// Carte réseau trouvée par son nom exact (ni un VLAN eth0.100@eth0, ni un nom proche comme veth0), une seule ligne
 		// ou une seule adresse ; /proc/net/dev : « nom: » suivi ou non d'une espace (le premier « : » devient une espace)
 		$network_command = "cat /proc/net/dev | awk -v iface=\"%s\" '{ sub(/:/, \" \") } $1 == iface { print $1, $2, $10; exit }'";
@@ -2055,20 +2056,34 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * Swap relevé : « total utilisé libre » en Ko.
+	 * Swap relevé, en Ko. Linux : champs de /proc/meminfo, « Nom: valeur » sur une ligne (voir getCommands) ; utilisé =
+	 * total − libre. FreeBSD : « total utilisé libre » (swapinfo).
 	 *
 	 * @return array{float, float, float, float, float, string}|null total, utilisé et libre en Mo, utilisé et libre en %, texte ; null si la réponse est illisible (valeur non relevée)
 	 */
-	public function formatSwap(string $_swap, string $_equipement): ?array {
-		$swap_data = explode(' ', trim($_swap));
-		if (count($swap_data) != 3 || !self::allDigits($swap_data)) {
-			return self::unreadable($_equipement, 'Swap', $_swap);
+	public function formatSwap(string $_swap, string $_equipement, string $_archKey = ''): ?array {
+		if (stripos($_archKey, 'FreeBSD') !== false) {
+			$swap_data = explode(' ', trim($_swap));
+			if (count($swap_data) != 3 || !self::allDigits($swap_data)) {
+				return self::unreadable($_equipement, 'Swap', $_swap);
+			}
+			$swap_total = (int) $swap_data[0];
+			$swap_used = (int) $swap_data[1];
+			$swap_free = (int) $swap_data[2];
+		} else {
+			// « Nom: valeur », dans n'importe quel ordre
+			preg_match_all('/([A-Za-z]+):\s*(\d+)/', $_swap, $matches, PREG_SET_ORDER);
+			$fields = [];
+			foreach ($matches as [, $name, $value]) {
+				$fields[$name] = (int) $value;
+			}
+			if (!isset($fields['SwapTotal'], $fields['SwapFree'])) {
+				return self::unreadable($_equipement, 'Swap', $_swap);
+			}
+			$swap_total = $fields['SwapTotal'];
+			$swap_free = $fields['SwapFree'];
+			$swap_used = $swap_total - $swap_free;
 		}
-
-		// Total, Used, Free, Used %, Free %, Text
-		$swap_total = (int) $swap_data[0];
-		$swap_used = (int) $swap_data[1];
-		$swap_free = (int) $swap_data[2];
 
 		if ($swap_total != 0) {
 			$swap_used_percent = round($swap_used / $swap_total * 100, 1);
@@ -2661,7 +2676,7 @@ class Monitoring extends eqLogic {
 					[$memory_total, $memory_used, $memory_free, $memory_buffcache, $memory_available, $memory_used_percent, $memory_free_percent, $memory_available_percent, $memory, $memory_shared] = $memoryResult ?? array_fill(0, 10, null);
 	
 					// Swap (New)
-					$swapResult = $this->formatSwap($swap_value, $equipement);
+					$swapResult = $this->formatSwap((string) $swap_value, $equipement, $archKey);
 					[$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap_display] = $swapResult ?? array_fill(0, 6, null);
 	
 					// Réseau (New)
