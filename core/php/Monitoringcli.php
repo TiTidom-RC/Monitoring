@@ -109,7 +109,7 @@ switch ($argv[1]) {
         break;
 }
 
-function help() {
+function help(): void {
     echo "Usage:  Monitoringcli.php [OPTIONS] COMMAND\n\n";
     echo "Monitoringcli allow you to do some action on the plugin from command line\n\n";
     echo "Options : \n";

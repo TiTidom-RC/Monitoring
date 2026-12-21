@@ -22,7 +22,7 @@ final class MonitoringProbe extends \Monitoring {
         self::$refreshed = [];
     }
 
-    public function getInformations() {
+    public function getInformations(): void {
         if ($this->realCollect) {
             parent::getInformations();
             return;
@@ -37,14 +37,14 @@ final class MonitoringProbe extends \Monitoring {
         self::$refreshed[] = $this->getName();
     }
 
-    public function getLocalArchKeys() {
+    public function getLocalArchKeys(): array {
         if ($this->failAt === 'localArch') {
             throw new \TypeError('Erreur de test (getLocalArchKeys)');
         }
         return parent::getLocalArchKeys();
     }
 
-    public function getRemoteArchKeys(string $hostId, string $osType = '') {
+    public function getRemoteArchKeys(string $hostId, string $osType = ''): array {
         if ($this->failAt === 'remoteArch') {
             throw new \TypeError('Erreur de test (getRemoteArchKeys)');
         }

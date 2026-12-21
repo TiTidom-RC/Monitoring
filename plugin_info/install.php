@@ -16,7 +16,7 @@
  * along with Jeedom. If not, see <http://www.gnu.org/licenses/>.
  */
 
-require_once dirname(__FILE__) . '/../../../core/php/core.inc.php';
+require_once __DIR__ . '/../../../core/php/core.inc.php';
 
 function Monitoring_install() {
     // Get Plugin Version from plugin_info/info.json
@@ -80,11 +80,11 @@ function Monitoring_update() {
             message::removeAll('Monitoring');
             message::add('Monitoring', 'Mise à jour du plugin Monitoring :: v' . $pluginVersion, 'update');    
         }
-        event::add('jeedom::alert', array(
+        event::add('jeedom::alert', [
             'level' => 'danger',
             'title' => __('[Plugin :: Monitoring] Attention - Version Jeedom !', __FILE__),
             'message' => __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4".<br />Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités.<br /><br />En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__),
-        ));
+        ]);
         // message::add('Monitoring', __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4".<br /><br />Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités.<br /><br />En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__), 'update');
         log::add('Monitoring', 'warning', __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4". Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités. En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__));
     }
@@ -193,7 +193,7 @@ function Monitoring_update() {
     /* Ménage dans les répertoires du plugin */
     $pluginDir = dirname(__DIR__);
     try {
-        $pathsToRemove = array(
+        $pathsToRemove = [
             // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
             $pluginDir . '/ressources',
             $pluginDir . '/mobile',
@@ -206,13 +206,13 @@ function Monitoring_update() {
             $pluginDir . '/composer.json',
             $pluginDir . '/composer.lock',
             $pluginDir . '/core/php/.htaccess',
-        );
+        ];
 
         $cleanupRemoved = 0;
         $cleanupErrors = 0;
         foreach ($pathsToRemove as $path) {
             if (file_exists($path)) {
-                $output = array();
+                $output = [];
                 $returnVar = 0;
                 exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
                 if ($returnVar !== 0) {
@@ -236,7 +236,7 @@ function Monitoring_update() {
 
 function Monitoring_remove() {
     foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
-        $cron = cron::byClassAndFunction('Monitoring', 'pullCustom', array('Monitoring_Id' => intval($Monitoring->getId())));
+        $cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => intval($Monitoring->getId())]);
         if (is_object($cron)) {
             $cron->remove();
         }
