@@ -2890,10 +2890,12 @@ class Monitoring extends eqLogic {
 
 		$memory_command = "LC_ALL=C free 2>/dev/null | grep 'Mem' | head -1 | awk '{ print $2,$3,$4,$6,$7 }'";
 		$swap_command = "LC_ALL=C free 2>/dev/null | awk -F':' '/Swap/ { print $2 }' | awk '{ print $1,$2,$3}'";
-		$network_command = "cat /proc/net/dev 2>/dev/null | grep \"%s:\" | awk '{ print $1,$2,$10 }' | awk -v ORS=\"\" '{ gsub(/:/, \"\"); print }'";
-		$network_ip_command = "LC_ALL=C ip -o -f inet a 2>/dev/null | grep \"%s \" | awk '{ print $4 }' | awk -v ORS=\"\" '{ gsub(/\/[0-9]+/, \"\"); print }'";
-		$network_freebsd_command = "netstat -b -i -n -f inet | grep '%s' | awk -v ORS=\"\" '{ print $1,$8,$11 }'";
-		$network_ip_freebsd_command = "ifconfig -u %s | awk -v ORS=\"\" '/inet / { print $2 }'";
+		// Carte réseau trouvée par son nom exact (ni un VLAN eth0.100@eth0, ni un nom proche comme veth0), une seule ligne
+		// ou une seule adresse ; /proc/net/dev : « nom: » suivi ou non d'une espace (le premier « : » devient une espace)
+		$network_command = "cat /proc/net/dev 2>/dev/null | awk -v iface=\"%s\" '{ sub(/:/, \" \") } $1 == iface { print $1, $2, $10; exit }'";
+		$network_ip_command = "LC_ALL=C ip -o -f inet a 2>/dev/null | awk -v iface=\"%s\" '$2 == iface { sub(/\/.*/, \"\", $4); print $4; exit }'";
+		$network_freebsd_command = "netstat -b -i -n -f inet | awk -v iface=\"%s\" '$1 == iface { print $1, $8, $11; exit }'";
+		$network_ip_freebsd_command = "ifconfig -u %s | awk '/inet / { print $2; exit }'";
 		$load_avg_command = "cat /proc/loadavg 2>/dev/null";
 		$uptime_command = "awk '{ print $1 }' /proc/uptime 2>/dev/null | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
 		$release_command = "awk -F'=' '/%s/ { print $2 }' /etc/*-release 2>/dev/null | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
