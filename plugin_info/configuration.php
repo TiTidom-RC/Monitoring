@@ -102,9 +102,9 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
                     <sup><i class="fas fa-question-circle tooltips" title="{{SSH Manager 2.0 minimum est nécessaire pour les équipements distants seulement}}"></i></sup>
                 </label>
                 <div class="col-md-6" style="display:flex; align-items:center; gap:10px;">
-                    <?php echo $_sshmStatus ?>
+                    <span id="span_sshmStatus"><?php echo $_sshmStatus ?></span>
                     <?php if ($_sshmState['source'] !== null) { ?>
-                        <span><?php echo sprintf(__('Installé depuis : %s (%s)', __FILE__), htmlspecialchars($_sourceName($_sshmState['source'])), htmlspecialchars((string) $_sshmState['channel'])) ?></span>
+                        <span id="span_sshmSource"><?php echo sprintf(__('Installé depuis : %s (%s)', __FILE__), htmlspecialchars($_sourceName($_sshmState['source'])), htmlspecialchars((string) $_sshmState['channel'])) ?></span>
                     <?php } ?>
                     <?php if ($_sshmButton !== null && !$_sshmNeedsChannel) { ?>
                         <a class="btn btn-success btn-xs" id="btn_installSSHM"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></a>
@@ -112,7 +112,7 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
                 </div>
             </div>
             <?php if ($_sshmButton !== null && $_sshmNeedsChannel) { ?>
-            <div class="form-group">
+            <div class="form-group" id="div_sshmInstall">
                 <label class="col-md-3 control-label">{{Installer SSH Manager depuis}}
                     <sup><i class="fas fa-question-circle tooltips" title="{{Même source que Monitoring. Market : canal stable ou beta ; GitHub : nom de la branche}}"></i></sup>
                 </label>
@@ -245,9 +245,33 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
                 done(data.result || '{{Erreur inconnue}}', 'danger')
                 return
             }
-            // Succès : bouton laissé inactif, la page rechargée affichera le nouvel état
-            button.innerHTML = label
-            jeedomUtils.reloadPagePrompt(data.result)
+            // Succès : ligne de l'état mise à jour sur place (OK, source et canal installés), bouton et ligne
+            // d'installation retirés
+            document.getElementById('span_sshmStatus').innerHTML = '<span class="label label-success">{{OK}}</span>'
+            if (data.result.source) {
+                const names = { market: 'Market', github: 'GitHub' }
+                let source = document.getElementById('span_sshmSource')
+                if (!source) {
+                    source = document.createElement('span')
+                    source.id = 'span_sshmSource'
+                    document.getElementById('span_sshmStatus').after(source)
+                }
+                source.textContent = '{{Installé depuis : %s (%s)}}'.replace('%s', names[data.result.source] || data.result.source).replace('%s', data.result.channel || '')
+            }
+            // Configuration ouverte depuis la page d'un équipement qui affiche l'encart SSH Manager : cette page est
+            // rechargée à la fermeture de la configuration (liste des hôtes et script de SSH Manager)
+            const dialog = button.closest('div.jeeDialog')
+            if (dialog?._jeeDialog && document.querySelector('.sshmMissing')) {
+                const onClose = dialog._jeeDialog.options.onClose
+                dialog._jeeDialog.options.onClose = function () {
+                    dialog._jeeDialog.options.onClose = onClose
+                    onClose?.()
+                    jeedomUtils.loadPage(window.location.href)
+                }
+            }
+            button.remove()
+            document.getElementById('div_sshmInstall')?.remove()
+            jeedomUtils.showAlert({ message: data.result.message, level: 'success' })
         })
         .catch((error) => done('{{Installation de SSH Manager}} : ' + (error.message || '{{Erreur réseau}}'), 'danger'))
     })

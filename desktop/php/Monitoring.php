@@ -211,7 +211,7 @@ $sshManagerMissing = Monitoring::sshManagerMissing();
                                     <div class="form-group">
                                         <label class="col-sm-4 control-label">{{SSH Manager}}</label>
                                         <div class="col-sm-6">
-                                            <div class="alert alert-warning" style="margin-bottom:0;">
+                                            <div class="alert alert-warning sshmMissing" style="margin-bottom:0;">
                                                 <i class="fas fa-exclamation-triangle"></i> {{SSH Manager 2.0 minimum est nécessaire pour un équipement distant (à installer, mettre à jour ou activer).}}
                                                 <!-- Bouton standard de Jeedom : configuration du plugin dans sa fenêtre (core/js/plugin.template.js) -->
                                                 <a class="btn btn-warning btn-xs eqLogicAction" data-action="gotoPluginConf" style="margin-left:5px;"><i class="fas fa-wrench"></i> {{Configuration}}</a>
