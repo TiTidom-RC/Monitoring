@@ -253,7 +253,7 @@ class Monitoring extends eqLogic {
 							if ($mem_stats) {
 								$mem_cycle_usage = memory_get_usage();
 								$mem_cycle_peak = memory_get_peak_usage();
-								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' KB)');
 							}
 							$Monitoring->refreshWidget();
 						}
@@ -300,7 +300,7 @@ class Monitoring extends eqLogic {
 							if ($mem_stats) {
 								$mem_cycle_usage = memory_get_usage();
 								$mem_cycle_peak = memory_get_peak_usage();
-								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLLOCAL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLLOCAL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' KB)');
 							}
 							$Monitoring->refreshWidget();
 						}
@@ -348,7 +348,7 @@ class Monitoring extends eqLogic {
 				if ($mem_stats) {
 					$mem_cycle_usage = memory_get_usage();
 					$mem_cycle_peak = memory_get_peak_usage();
-					log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+					log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' KB)');
 				}
 				$Monitoring->refreshWidget();
 			}
