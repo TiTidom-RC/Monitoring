@@ -20,6 +20,19 @@
 require_once __DIR__  . '/../../../../core/php/core.inc.php';
 
 class Monitoring extends eqLogic {
+	/**
+	 * Volumes Synology relevés en plus du volume principal, chacun activé par une case de l'équipement : volume =>
+	 * [clé de configuration, nom de la commande relevée, nom dans le log de la mise en forme]. Commande du relevé :
+	 * « syno_<volume> » de getCommands() ; commandes de l'équipement : « syno_<volume> », « syno_<volume>_total »…
+	 */
+	private const SYNO_VOLUMES = [
+		'hddv2' => ['synologyv2', 'SynoHDDv2', 'Syno HDDv2'],
+		'hddv3' => ['synologyv3', 'SynoHDDv3', 'Syno HDDv3'],
+		'hddv4' => ['synologyv4', 'SynoHDDv4', 'Syno HDDv4'],
+		'hddusb' => ['synologyusb', 'SynoHDDUSB', 'Syno HDDUSB'],
+		'hddesata' => ['synologyesata', 'SynoHDDeSATA', 'Syno HDDeSATA'],
+	];
+
 	/** @var array<int|string, true> équipements dont le délai invalide a déjà été signalé (localTimeout) */
 	private static array $_invalidTimeoutLogged = [];
 
@@ -2683,7 +2696,7 @@ class Monitoring extends eqLogic {
 			'name' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace) {
 				$replace[$cmdNamePrefix . '_name#'] = $isCmdObject ? self::widgetText($cmd->getName()) : '';
 			},
-			'unite' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace, $cmdName) {
+			'unite' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace) {
 				$replace[$cmdNamePrefix . '_unite#'] = $isCmdObject ? self::widgetText($cmd->getUnite()) : '';
 			},
 			'colorlow' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace, $cmdName) {
@@ -3481,7 +3494,7 @@ class Monitoring extends eqLogic {
 
 	public function formatNetwork(string $_network_txrx, string $_network_ip, string $_equipement): array {
 		// Network TX, Network RX, Network Name, Network Ip, Text
-		$network_ip = isset($_network_ip) && !empty($_network_ip) ? $_network_ip : 'N/A';
+		$network_ip = !empty($_network_ip) ? $_network_ip : 'N/A';
 
 		// Init result
 		$result = [0.00, 0.00, '', $network_ip, '', ''];
@@ -3787,6 +3800,20 @@ class Monitoring extends eqLogic {
 			$archSubKey = '';
 			$archKeyType = '';
 
+			// Valeurs relevées : null tant qu'elles ne sont pas lues (connexion SSH KO, case d'un NAS cochée pour un
+			// équipement local) ; la mise en forme le teste par isset() et prend alors sa valeur de repli
+			$cnx_ssh = $ARMv = $distri_name_value = $distri_bits = $os_version_value = null;
+			$uptime_value = $load_avg_value = $memory_value = $swap_value = null;
+			$hdd_value = $hdd_id = $network_value = $network_ip_value = $cpu_nb = null;
+			$cpu_freq = $cpu_freq_id = $cpu_temp = $cpu_temp_id = null;
+			$syno_model = $syno_version_file = $qnap_model_value = $os_build_value = $os_name_value = null;
+			$asus_model_value = $asus_fw_check_value = $asus_clients_value = null;
+			$asus_wifi2g_temp_value = $asus_wifi5g_temp_value = $asus_wan0_ip_value = null;
+			$perso1 = $perso2 = $perso3 = $perso4 = '';
+			$multi_if_values = [];
+			/** @var array<string, string> valeur brute de chaque volume Synology relevé (voir SYNO_VOLUMES) */
+			$synoHddValues = [];
+
 			// Configuration spécifique à un équipement
 			$isSynology = ($this->getConfiguration('synology') == '1') ? true : false;
 			$isQNAP = ($this->getConfiguration('qnap') == '1') ? true : false;
@@ -3856,7 +3883,7 @@ class Monitoring extends eqLogic {
 					$swap_value = $this->execSSH($hostId, $commands['swap'], 'Swap', $cmd_delay);
 					
 					// Récupération des infos HDD
-					extract($this->getHDD($commands['hdd'], $equipement, 'remote', $hostId, $cmd_delay));
+					['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], $equipement, 'remote', $hostId, $cmd_delay);
 
 					$network_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network'], 'ReseauRXTX', $cmd_delay) : '';
 					$network_ip_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network_ip'], 'ReseauIP', $cmd_delay) : '';
@@ -3874,8 +3901,8 @@ class Monitoring extends eqLogic {
 					
 					$cpu_nb = $this->execSSH($hostId, $commands['cpu_nb'], 'NbCPU', $cmd_delay);
 					
-					extract($this->getCPUFreq($commands['cpu_freq'], $equipement, 'remote', $hostId, $cmd_delay));
-					extract($this->getCPUTemp($commands['cpu_temp'], $equipement, 'remote', $hostId, $cmd_delay));
+					['cpu_freq' => $cpu_freq, 'cpu_freq_id' => $cpu_freq_id] = $this->getCPUFreq($commands['cpu_freq'], $equipement, 'remote', $hostId, $cmd_delay);
+					['cpu_temp' => $cpu_temp, 'cpu_temp_id' => $cpu_temp_id] = $this->getCPUTemp($commands['cpu_temp'], $equipement, 'remote', $hostId, $cmd_delay);
 
 					if ($isSynology) {
 						$syno_model_cmd = $this->getConfiguration('syno_alt_name') == '1' ? $commands['syno_model_alt'] : $commands['syno_model'];
@@ -3883,11 +3910,9 @@ class Monitoring extends eqLogic {
 
 						$syno_version_file = $this->execSSH($hostId, $commands['syno_version'], 'SynoVersion', $cmd_delay);
 						
-						$syno_hddv2_value = $this->getConfiguration('synologyv2') == '1' ? $this->execSSH($hostId, $commands['syno_hddv2'], 'SynoHDDv2', $cmd_delay) : '';
-						$syno_hddv3_value = $this->getConfiguration('synologyv3') == '1' ? $this->execSSH($hostId, $commands['syno_hddv3'], 'SynoHDDv3', $cmd_delay) : '';
-						$syno_hddv4_value = $this->getConfiguration('synologyv4') == '1' ? $this->execSSH($hostId, $commands['syno_hddv4'], 'SynoHDDv4', $cmd_delay) : '';
-						$syno_hddusb_value = $this->getConfiguration('synologyusb') == '1' ? $this->execSSH($hostId, $commands['syno_hddusb'], 'SynoHDDUSB', $cmd_delay) : '';
-						$syno_hddesata_value = $this->getConfiguration('synologyesata') == '1' ? $this->execSSH($hostId, $commands['syno_hddesata'], 'SynoHDDeSATA', $cmd_delay) : '';
+						foreach (self::SYNO_VOLUMES as $volume => [$configKey, $cmdName]) {
+							$synoHddValues[$volume] = $this->getConfiguration($configKey) == '1' ? $this->execSSH($hostId, $commands['syno_' . $volume], $cmdName, $cmd_delay) : '';
+						}
 					}
 
 					if ($isQNAP) {
@@ -3934,7 +3959,11 @@ class Monitoring extends eqLogic {
 					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] Memory = ' . $memory_value . ' | Swap = ' . $swap_value . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
 
 					if ($isSynology) {
-						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] SynoHDDv2 = ' . $syno_hddv2_value . ' | SynoHDDv3 = ' . $syno_hddv3_value . ' | SynoHDDv4 = ' . $syno_hddv4_value . ' | SynoHDDUSB = ' . $syno_hddusb_value . ' | SynoHDDeSATA = ' . $syno_hddesata_value);
+						$synoHddLog = [];
+						foreach (self::SYNO_VOLUMES as $volume => [, $cmdName]) {
+							$synoHddLog[] = $cmdName . ' = ' . $synoHddValues[$volume];
+						}
+						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] ' . implode(' | ', $synoHddLog));
 					}
 
 					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] ReseauRXTX = ' . $network_value . ' | ReseauIP = ' . $network_ip_value);
@@ -4005,9 +4034,9 @@ class Monitoring extends eqLogic {
 				
 				$cpu_nb = $this->execSRV($commands['cpu_nb'], 'NbCPU', true, $cmd_delay);
 
-				extract($this->getHDD($commands['hdd'], $equipement, 'local', null, $cmd_delay));
-				extract($this->getCPUFreq($commands['cpu_freq'], $equipement, 'local', null, $cmd_delay));
-				extract($this->getCPUTemp($commands['cpu_temp'], $equipement, 'local', null, $cmd_delay));
+				['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], $equipement, 'local', null, $cmd_delay);
+				['cpu_freq' => $cpu_freq, 'cpu_freq_id' => $cpu_freq_id] = $this->getCPUFreq($commands['cpu_freq'], $equipement, 'local', null, $cmd_delay);
+				['cpu_temp' => $cpu_temp, 'cpu_temp_id' => $cpu_temp_id] = $this->getCPUTemp($commands['cpu_temp'], $equipement, 'local', null, $cmd_delay);
 				
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] ARMv = ' . $ARMv . ' | DistriName = ' . $distri_name_value . ' | DistriBits = ' . $distri_bits . ' | OsVersion = ' . $os_version_value);
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] Uptime = ' . $uptime_value . ' | LoadAverage = ' . $load_avg_value);
@@ -4038,34 +4067,31 @@ class Monitoring extends eqLogic {
 				if ($this->getConfiguration('localoudistant') == 'local' || $cnx_ssh == 'OK') {
 
 					// Synology (New)
+					/** @var array<string, mixed> valeurs des volumes Synology, par commande de l'équipement */
+					$synoResults = [];
+					/** @var array<string, int> précision des statistiques des volumes Synology, par commande */
+					$synoStats = [];
 					if ($isSynology) {
 						// Syno DistriName (New)
 						$distri_name = isset($syno_version_file, $syno_model) ? $this->getSynoVersion($syno_version_file, $syno_model, $equipement) : '';
 						log::add('Monitoring', 'debug', '['. $equipement .'] Syno DistriName :: ' . $distri_name);
 
-						// Syno Volume 2
-						if ($this->getConfiguration('synologyv2') == '1') {
-							[$syno_hddv2_total, $syno_hddv2_used, $syno_hddv2_free, $syno_hddv2_used_percent, $syno_hddv2_free_percent, $syno_hddv2] = isset($syno_hddv2_value) ? $this->formatHDD($syno_hddv2_value, 'Syno HDDv2', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
-						}
-
-						// Syno Volume 3
-						if ($this->getConfiguration('synologyv3') == '1') {
-							[$syno_hddv3_total, $syno_hddv3_used, $syno_hddv3_free, $syno_hddv3_used_percent, $syno_hddv3_free_percent, $syno_hddv3] = isset($syno_hddv3_value) ? $this->formatHDD($syno_hddv3_value, 'Syno HDDv3', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
-						}
-
-						// Syno Volume 4
-						if ($this->getConfiguration('synologyv4') == '1') {
-							[$syno_hddv4_total, $syno_hddv4_used, $syno_hddv4_free, $syno_hddv4_used_percent, $syno_hddv4_free_percent, $syno_hddv4] = isset($syno_hddv4_value) ? $this->formatHDD($syno_hddv4_value, 'Syno HDDv4', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
-						}
-						
-						// Syno Volume USB
-						if ($this->getConfiguration('synologyusb') == '1') {
-							[$syno_hddusb_total, $syno_hddusb_used, $syno_hddusb_free, $syno_hddusb_used_percent, $syno_hddusb_free_percent, $syno_hddusb] = isset($syno_hddusb_value) ? $this->formatHDD($syno_hddusb_value, 'Syno HDDUSB', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
-						}
-
-						// Syno Volume eSATA
-						if ($this->getConfiguration('synologyesata') == '1') {
-							[$syno_hddesata_total, $syno_hddesata_used, $syno_hddesata_free, $syno_hddesata_used_percent, $syno_hddesata_free_percent, $syno_hddesata] = isset($syno_hddesata_value) ? $this->formatHDD($syno_hddesata_value, 'Syno HDDeSATA', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
+						// Volumes Synology activés : valeurs envoyées aux commandes « syno_<volume>… »
+						foreach (self::SYNO_VOLUMES as $volume => [$configKey, , $formatName]) {
+							if ($this->getConfiguration($configKey) != '1') {
+								continue;
+							}
+							[$total, $used, $free, $usedPercent, $freePercent, $text] = isset($synoHddValues[$volume]) ? $this->formatHDD($synoHddValues[$volume], $formatName, $equipement) : [0, 0, 0, 0.0, 0.0, ''];
+							$prefix = 'syno_' . $volume;
+							$synoResults += [
+								$prefix => $text,
+								$prefix . '_total' => $total,
+								$prefix . '_used' => $used,
+								$prefix . '_free' => $free,
+								$prefix . '_used_percent' => $usedPercent,
+								$prefix . '_free_percent' => $freePercent,
+							];
+							$synoStats[$prefix . '_free_percent'] = 1;
 						}
 					} elseif ($isQNAP) {
 						// QNAP DistriName
@@ -4111,10 +4137,6 @@ class Monitoring extends eqLogic {
 					[$cpu, $cpu_freq, $cpu_temp] = isset($cpu_nb, $cpu_freq, $cpu_temp) ? $this->formatCPU($cpu_nb, $cpu_freq, $cpu_temp, $ARMv, $equipement) : ['', 0, 0];
 
 					// Array des résultats
-					if (!isset($perso1)) {$perso1 = '';}
-					if (!isset($perso2)) {$perso2 = '';}
-					if (!isset($perso3)) {$perso3 = '';}
-					if (!isset($perso4)) {$perso4 = '';}
 	
 					$dataresult = array(
 						'cnx_ssh' => $cnx_ssh,
@@ -4190,79 +4212,8 @@ class Monitoring extends eqLogic {
 						'perso4' => 2
 					);
 
-					if ($isSynology) {
-						if ($this->getConfiguration('synologyv2') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddv2' => $syno_hddv2,
-								'syno_hddv2_total' => $syno_hddv2_total,
-								'syno_hddv2_used' => $syno_hddv2_used,
-								'syno_hddv2_free' => $syno_hddv2_free,
-								'syno_hddv2_used_percent' => $syno_hddv2_used_percent,
-								'syno_hddv2_free_percent' => $syno_hddv2_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddv2_free_percent' => 1,
-							]);
-						}
-						if ($this->getConfiguration('synologyv3') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddv3' => $syno_hddv3,
-								'syno_hddv3_total' => $syno_hddv3_total,
-								'syno_hddv3_used' => $syno_hddv3_used,
-								'syno_hddv3_free' => $syno_hddv3_free,
-								'syno_hddv3_used_percent' => $syno_hddv3_used_percent,
-								'syno_hddv3_free_percent' => $syno_hddv3_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddv3_free_percent' => 1,
-							]);
-						}
-						if ($this->getConfiguration('synologyv4') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddv4' => $syno_hddv4,
-								'syno_hddv4_total' => $syno_hddv4_total,
-								'syno_hddv4_used' => $syno_hddv4_used,
-								'syno_hddv4_free' => $syno_hddv4_free,
-								'syno_hddv4_used_percent' => $syno_hddv4_used_percent,
-								'syno_hddv4_free_percent' => $syno_hddv4_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddv4_free_percent' => 1,
-							]);
-						}
-
-						if ($this->getConfiguration('synologyusb') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddusb' => $syno_hddusb,
-								'syno_hddusb_total' => $syno_hddusb_total,
-								'syno_hddusb_used' => $syno_hddusb_used,
-								'syno_hddusb_used_percent' => $syno_hddusb_used_percent,
-								'syno_hddusb_free' => $syno_hddusb_free,
-								'syno_hddusb_free_percent' => $syno_hddusb_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddusb_free_percent' => 1,
-							]);
-						}
-						if ($this->getConfiguration('synologyesata') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddesata' => $syno_hddesata,
-								'syno_hddesata_total' => $syno_hddesata_total,
-								'syno_hddesata_used' => $syno_hddesata_used,
-								'syno_hddesata_used_percent' => $syno_hddesata_used_percent,
-								'syno_hddesata_free' => $syno_hddesata_free,
-								'syno_hddesata_free_percent' => $syno_hddesata_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddesata_free_percent' => 1,
-							]);
-						}
-					}
+					$dataresult = array_merge($dataresult, $synoResults);
+					$dataresult_stats = array_merge($dataresult_stats, $synoStats);
 
 					if ($isAsusWRT) {
 						// AsusWRT Values
