@@ -2458,7 +2458,7 @@ class Monitoring extends eqLogic {
 	 */
 	private static function readFileCommand(string $path): string {
 		$files = glob($path);
-		return empty($files) ? '' : 'cat ' . escapeshellarg($files[0]) . ' 2>/dev/null';
+		return empty($files) ? '' : 'cat ' . escapeshellarg($files[0]);
 	}
 
 	/**
@@ -2783,7 +2783,7 @@ class Monitoring extends eqLogic {
 		[$archKey, $archSubKey, $archKeyType, $ARMv] = ['unknown', '', 'Unknown', ''];
 
 		// ARMv
-		$ARMv_cmd = "LC_ALL=C lscpu 2>/dev/null | awk -F':' '/Architecture/ { print $2 }' | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
+		$ARMv_cmd = "LC_ALL=C lscpu | awk -F':' '/Architecture/ { print $2 }' | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
 		$ARMv = $this->execSRV($ARMv_cmd, 'ARMv');
 		$foundARMv = false;
 		if (!empty($ARMv)) {
@@ -2798,7 +2798,7 @@ class Monitoring extends eqLogic {
 		}
 
 		// Search LXC
-		$detect_virt_cmd = "systemd-detect-virt 2>/dev/null | cat";
+		$detect_virt_cmd = "systemd-detect-virt | cat";
 		$detect_virt = $this->execSRV($detect_virt_cmd, 'DetectVirt');
 		$lxcValues = ['LXC', 'KVM'];
 		$foundLXC = false;
@@ -2843,7 +2843,7 @@ class Monitoring extends eqLogic {
 			$archKeyType = 'AsusWRT';
 		} else {
 			// ARMv
-			$ARMv_cmd = "LC_ALL=C lscpu 2>/dev/null | awk -F':' '/Architecture/ { print $2 }' | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
+			$ARMv_cmd = "LC_ALL=C lscpu | awk -F':' '/Architecture/ { print $2 }' | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
 			$ARMv = $this->execSSH($hostId, $ARMv_cmd, 'ARMv');
 
 			$foundARMv = false;
@@ -2860,7 +2860,7 @@ class Monitoring extends eqLogic {
 			}
 
 			// Search LXC
-			$detect_virt_cmd = "systemd-detect-virt 2>/dev/null | cat";
+			$detect_virt_cmd = "systemd-detect-virt | cat";
 			$detect_virt = $this->execSSH($hostId, $detect_virt_cmd, 'DetectVirt');
 
 			$lxcValues = ['LXC', 'KVM'];
@@ -2882,7 +2882,7 @@ class Monitoring extends eqLogic {
 
 			if (!$foundLXC) {
 				// Search with distri_name
-				$distri_name_cmd = "awk -F'=' '/^PRETTY_NAME/ { print $2 }' /etc/*-release 2>/dev/null | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
+				$distri_name_cmd = "awk -F'=' '/^PRETTY_NAME/ { print $2 }' /etc/*-release | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
 				$distri_name_value = $this->execSSH($hostId, $distri_name_cmd, 'DistriName');
 
 				// Search for specific distribution in distri_name_value
@@ -2904,7 +2904,7 @@ class Monitoring extends eqLogic {
 				}
 				if (!$foundDistri) {
 					// Search with uname
-					$uname_cmd = "uname -a 2>/dev/null";
+					$uname_cmd = "uname -a";
 					$uname = $this->execSSH($hostId, $uname_cmd, 'uname');
 					$unameValues = ['medion'];
 					foreach ($unameValues as $unameValue) {
@@ -2939,48 +2939,48 @@ class Monitoring extends eqLogic {
 		
 		// Cmd Templates
 		
-		$hdd_command = "LC_ALL=C df -lP 2>/dev/null | grep '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
+		$hdd_command = "LC_ALL=C df -lP | grep '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
 		// Lorsque l'option -l n'est pas disponible
-		$hdd_command_alt = "LC_ALL=C df -P 2>/dev/null | grep '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
+		$hdd_command_alt = "LC_ALL=C df -P | grep '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
 		// pour les QNAP, on utilise l'option -kP
-		$hdd_command_qnap = "LC_ALL=C df -kP 2>/dev/null | grep -E '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
+		$hdd_command_qnap = "LC_ALL=C df -kP | grep -E '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
 
-		$distri_bits_command = "getconf LONG_BIT 2>/dev/null";
+		$distri_bits_command = "getconf LONG_BIT";
 		// Lorsque la commande getconf n'est pas disponible
 		$distri_bits_command_alt = "uname -m | grep -q '64' && echo \"64\" || echo \"32\"";
 
-		$memory_command = "LC_ALL=C free 2>/dev/null | grep 'Mem' | head -1 | awk '{ print $2,$3,$4,$6,$7 }'";
-		$swap_command = "LC_ALL=C free 2>/dev/null | awk -F':' '/Swap/ { print $2 }' | awk '{ print $1,$2,$3}'";
+		$memory_command = "LC_ALL=C free | grep 'Mem' | head -1 | awk '{ print $2,$3,$4,$6,$7 }'";
+		$swap_command = "LC_ALL=C free | awk -F':' '/Swap/ { print $2 }' | awk '{ print $1,$2,$3}'";
 		// Carte réseau trouvée par son nom exact (ni un VLAN eth0.100@eth0, ni un nom proche comme veth0), une seule ligne
 		// ou une seule adresse ; /proc/net/dev : « nom: » suivi ou non d'une espace (le premier « : » devient une espace)
-		$network_command = "cat /proc/net/dev 2>/dev/null | awk -v iface=\"%s\" '{ sub(/:/, \" \") } $1 == iface { print $1, $2, $10; exit }'";
-		$network_ip_command = "LC_ALL=C ip -o -f inet a 2>/dev/null | awk -v iface=\"%s\" '$2 == iface { sub(/\/.*/, \"\", $4); print $4; exit }'";
+		$network_command = "cat /proc/net/dev | awk -v iface=\"%s\" '{ sub(/:/, \" \") } $1 == iface { print $1, $2, $10; exit }'";
+		$network_ip_command = "LC_ALL=C ip -o -f inet a | awk -v iface=\"%s\" '$2 == iface { sub(/\/.*/, \"\", $4); print $4; exit }'";
 		$network_freebsd_command = "netstat -b -i -n -f inet | awk -v iface=\"%s\" '$1 == iface { print $1, $8, $11; exit }'";
 		$network_ip_freebsd_command = "ifconfig -u %s | awk '/inet / { print $2; exit }'";
 		// Zone thermique du processeur Intel, choisie par son type (le numéro d'une zone varie : ACPI, carte Wi-Fi…) ; « : »
 		// final : code de retour 0 quand la zone n'existe pas
-		$x86_pkg_temp_command = 'for z in /sys/class/thermal/thermal_zone*; do [ "$(cat $z/type 2>/dev/null)" = x86_pkg_temp ] && cat $z/temp 2>/dev/null && break; done; :';
-		$load_avg_command = "cat /proc/loadavg 2>/dev/null";
-		$uptime_command = "awk '{ print $1 }' /proc/uptime 2>/dev/null | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
-		$release_command = "awk -F'=' '/%s/ { print $2 }' /etc/*-release 2>/dev/null | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
+		$x86_pkg_temp_command = 'for z in /sys/class/thermal/thermal_zone*; do [ "$(cat $z/type 2>/dev/null)" = x86_pkg_temp ] && cat $z/temp && break; done; :';
+		$load_avg_command = "cat /proc/loadavg";
+		$uptime_command = "awk '{ print $1 }' /proc/uptime | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
+		$release_command = "awk -F'=' '/%s/ { print $2 }' /etc/*-release | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
 		
 		$cpu_freq_x86_array = [
-			1 => ['cmd', "LC_ALL=C lscpu 2>/dev/null | grep -Ei '^CPU( max)? MHz' | awk '{ print \$NF }'"], // OK pour LXC Linux, Proxmox, Debian 10/11
-			2 => ['cmd', "cat /proc/cpuinfo 2>/dev/null | grep -i '^cpu MHz' | head -1 | cut -d':' -f2 | awk '{ print \$NF }'"] // OK pour Debian 10,11,12, Ubuntu 22.04, pve-debian12
+			1 => ['cmd', "LC_ALL=C lscpu | grep -Ei '^CPU( max)? MHz' | awk '{ print \$NF }'"], // OK pour LXC Linux, Proxmox, Debian 10/11
+			2 => ['cmd', "cat /proc/cpuinfo | grep -i '^cpu MHz' | head -1 | cut -d':' -f2 | awk '{ print \$NF }'"] // OK pour Debian 10,11,12, Ubuntu 22.04, pve-debian12
 		];
 		$cpu_freq_arm_array = [
-			1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null"],
-			2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"],
+			1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"],
+			2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"],
 		];
 
 		$cpu_temp_zone0_array = [
-			1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"]
+			1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp"]
 		];
 
-		$cpu_nb_x86_command = "LC_ALL=C lscpu 2>/dev/null | grep '^CPU(s):' | awk '{ print \$NF }'";
-		$cpu_nb_aarch64_command = "LC_ALL=C lscpu 2>/dev/null | grep '^CPU(s):' | awk '{ print $2 }'";
-		$cpu_nb_arm6l_command = "LC_ALL=C lscpu 2>/dev/null | grep 'CPU(s):' | awk '{ print $2 }'";
-		$cpu_nb_arm_command = "grep 'model name' /proc/cpuinfo 2>/dev/null | wc -l";
+		$cpu_nb_x86_command = "LC_ALL=C lscpu | grep '^CPU(s):' | awk '{ print \$NF }'";
+		$cpu_nb_aarch64_command = "LC_ALL=C lscpu | grep '^CPU(s):' | awk '{ print $2 }'";
+		$cpu_nb_arm6l_command = "LC_ALL=C lscpu | grep 'CPU(s):' | awk '{ print $2 }'";
+		$cpu_nb_arm_command = "grep 'model name' /proc/cpuinfo | wc -l";
 
 		$pcp_version_command = "awk -F'=' '/^PCPVERS/ { print $2 }' /usr/local/etc/pcp/pcpversion.cfg | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
 
@@ -3016,7 +3016,7 @@ class Monitoring extends eqLogic {
 					1 => ['file', "/sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input"], // Intel (coretemp) ; temp1 : processeur entier (Package)
 					2 => ['file', "/sys/bus/pci/drivers/k10temp/*/hwmon/hwmon*/temp1_input"], // AMD Ryzen, EPYC (k10temp) : Tctl
 					3 => ['cmd', $x86_pkg_temp_command], // Intel sans capteur coretemp exposé
-					4 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"] // lm-sensors : ligne Package
+					4 => ['cmd', "LC_ALL=C sensors | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"] // lm-sensors : ligne Package
 				],
 			],
 			'aarch64' => [
@@ -3041,7 +3041,7 @@ class Monitoring extends eqLogic {
 			],
 			'KVM' => [
 				// KVM :: SubKey (détecté via ARMv, mais la commande CPU renvoie par défaut ceux de l'hôte)
-				'cpu_nb' => "nproc 2>/dev/null",
+				'cpu_nb' => "nproc",
 			],
 		];
 
@@ -3076,8 +3076,8 @@ class Monitoring extends eqLogic {
 				'os_version' => sprintf($release_command, '^VERSION_ID'),
 				'cpu_nb' => $cpu_nb_arm6l_command,
 				'cpu_freq' => [
-					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null"],
-					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"]
+					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"],
+					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"]
 				],
 				'cpu_temp' => $cpu_temp_zone0_array,
 				'hdd' => sprintf($hdd_command, '/$')
@@ -3088,11 +3088,11 @@ class Monitoring extends eqLogic {
 				'os_version' => sprintf($release_command, '^VERSION_ID'),
 				'cpu_nb' => $cpu_nb_aarch64_command,
 				'cpu_freq' => [
-					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null"],
-					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"]
+					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"],
+					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"]
 				],
 				'cpu_temp' => [				
-					1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"] // OK RPi2 : zone du processeur (cpu-thermal)
+					1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp"] // OK RPi2 : zone du processeur (cpu-thermal)
 				],
 				'hdd' => sprintf($hdd_command, '/$')
 			],
@@ -3104,10 +3104,10 @@ class Monitoring extends eqLogic {
 				'cpu_freq' => $cpu_freq_x86_array,
 				'cpu_temp' => [
 					// Capteurs du processeur seulement (ni zone thermique choisie par son numéro, ni premier capteur venu)
-					1 => ['cmd', "cat /sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input 2>/dev/null | head -1"], // Intel (coretemp) ; temp1 : processeur entier (Package)
-					2 => ['cmd', "cat /sys/bus/pci/drivers/k10temp/*/hwmon/hwmon*/temp1_input 2>/dev/null | head -1"], // AMD Ryzen, EPYC (k10temp) : Tctl
+					1 => ['cmd', "cat /sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input | head -1"], // Intel (coretemp) ; temp1 : processeur entier (Package)
+					2 => ['cmd', "cat /sys/bus/pci/drivers/k10temp/*/hwmon/hwmon*/temp1_input | head -1"], // AMD Ryzen, EPYC (k10temp) : Tctl
 					3 => ['cmd', $x86_pkg_temp_command], // Intel sans capteur coretemp exposé
-					4 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"] // lm-sensors : ligne Package
+					4 => ['cmd', "LC_ALL=C sensors | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"] // lm-sensors : ligne Package
 				],
 				'hdd' => [
 					1 => ['cmd', sprintf($hdd_command, '/$')],
@@ -3121,17 +3121,17 @@ class Monitoring extends eqLogic {
 			],
 			'KVM' => [
 				// KVM :: SubKey (détecté via ARMv comme x86_64, mais la commande CPU renvoie par défaut ceux de l'hôte)
-				'cpu_nb' => "nproc 2>/dev/null",
+				'cpu_nb' => "nproc",
 			],
 			'piCorePlayer' => [ // distri_name
-				'ARMv' => ['cmd', "uname -m 2>/dev/null"],
+				'ARMv' => ['cmd', "uname -m"],
 				'distri_bits' => ['cmd', "uname -m | grep -q '64' && echo \"64\" || echo \"32\""],
 				// 'distri_name' => ['cmd', "uname -a 2>/dev/null | awk '{ print $2,$3 }'"],
 				'distri_name' => ['cmd', $pcp_version_command],
 				// 'os_version' => sprintf($release_command, '^VERSION'),
 				'os_version' => $pcp_version_command,
 				'network_ip' => "ifconfig | awk '/^[a-z]/ { iface=$1 } /inet / && $2 != \"addr:127.0.0.1\" { print iface, $2 }' | head -1 | awk -v ORS=\"\" -F'[: ]' '{print $3}'",
-				'cpu_nb' => "grep 'processor' /proc/cpuinfo 2>/dev/null | wc -l",
+				'cpu_nb' => "grep 'processor' /proc/cpuinfo | wc -l",
 				'cpu_freq' => $cpu_freq_arm_array,
 				'cpu_temp' => $cpu_temp_zone0_array,
 				'hdd' => sprintf($hdd_command_alt, '/mnt/mmcblk')
@@ -3143,7 +3143,7 @@ class Monitoring extends eqLogic {
 				// Adresse IP : "ifconfig -u le0 | awk -v ORS=\"\" '/inet / { print $2 }'"
 				'ARMv' => ['cmd', "sysctl hw.machine | awk '{ print $2}'"],
 				'distri_bits' => ['cmd', $distri_bits_command],
-				'distri_name' => ['cmd', "uname -a 2>/dev/null | awk '{ print $1,$3 }'"],
+				'distri_name' => ['cmd', "uname -a | awk '{ print $1,$3 }'"],
 				'os_version' => sprintf($release_command, '^VERSION_ID'),
 				'uptime' => "sysctl -n kern.boottime | awk -v ORS=\"\" -F'[{}=,]' '{gsub(/ /, \"\", $3); gsub(/ /, \"\", $5); print $3 \".\" $5}'",
 				'load_avg' => "sysctl -n vm.loadavg | awk '{ print $2, $3, $4 }'",
@@ -3153,22 +3153,22 @@ class Monitoring extends eqLogic {
 				'network_ip' => sprintf($network_ip_freebsd_command, $cartereseau),
 				'cpu_nb' => "sysctl hw.ncpu | awk '{ print $2}'",
 				'cpu_freq' => [
-					1 => ['cmd', "sysctl -n 'dev.cpu.0.freq' 2>/dev/null"],
+					1 => ['cmd', "sysctl -n 'dev.cpu.0.freq'"],
 				],
 				'cpu_temp' => [
-					1 => ['cmd', "sysctl -n 'dev.cpu.0.temperature' 2>/dev/null"],
+					1 => ['cmd', "sysctl -n 'dev.cpu.0.temperature'"],
 				],
 				'hdd' => sprintf($hdd_command, '/$')
 			],
 			'medion' => [ // uname
 				'ARMv' => ['value', "arm"],
 				'distri_bits' => ['cmd', $distri_bits_command],
-				'distri_name' => ['cmd', "cat /etc/*-release 2>/dev/null | awk '/^DistName/ { print $2 }'"], // TODO A revoir avec la syntaxe des autres distri_name
-				'os_version' => "cat /etc/*-release 2>/dev/null | awk '/^VersionName/ { print $2 }'", // TODO A revoir avec la syntaxe des autres os_version
-				'cpu_nb' => "cat /proc/cpuinfo 2>/dev/null | awk -F':' '/^Processor/ { print $2}'",
+				'distri_name' => ['cmd', "cat /etc/*-release | awk '/^DistName/ { print $2 }'"], // TODO A revoir avec la syntaxe des autres distri_name
+				'os_version' => "cat /etc/*-release | awk '/^VersionName/ { print $2 }'", // TODO A revoir avec la syntaxe des autres os_version
+				'cpu_nb' => "cat /proc/cpuinfo | awk -F':' '/^Processor/ { print $2}'",
 				'cpu_freq' => [
-					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null"],
-					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"]
+					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"],
+					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"]
 				],
 				'cpu_temp' => [
 					1 => ['cmd', "sysctl -a | egrep -E 'cpu.0.temp' | awk '{ print $2 }'"],
@@ -3179,17 +3179,17 @@ class Monitoring extends eqLogic {
 				'ARMv' => ['value', "syno"],
 				'distri_bits' => ['value', ""],
 				'distri_name' => ['value', ""],
-				'os_version' => "awk -F'=' '/productversion/ { print $2 }' /etc.defaults/VERSION 2>/dev/null | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'", 
-				'syno_model' =>  "get_key_value /etc/synoinfo.conf upnpmodelname 2>/dev/null",
-				'syno_model_alt' => "cat /proc/sys/kernel/syno_hw_version 2>/dev/null",
+				'os_version' => "awk -F'=' '/productversion/ { print $2 }' /etc.defaults/VERSION | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'",
+				'syno_model' =>  "get_key_value /etc/synoinfo.conf upnpmodelname",
+				'syno_model_alt' => "cat /proc/sys/kernel/syno_hw_version",
 				
 				// on pourrait aussi utiliser la fonction php parse_ini_string pour parser le fichier de conf en récupérant simplement le fichier et en enlevant les " :
 				// 'syno_version' => "cat /etc.defaults/VERSION 2>/dev/null | awk '{ gsub(/\"/, \"\"); print }'",
 				
-				'syno_version' => "cat /etc.defaults/VERSION 2>/dev/null | awk '{ gsub(/\"/, \"\"); print }' | awk NF=NF RS='\r\n' OFS='&'", // Récupération de tout le fichier de version pour le parser et récupérer le nom des champs
-				'cpu_nb' => "cat /proc/sys/kernel/syno_CPU_info_core 2>/dev/null",
+				'syno_version' => "cat /etc.defaults/VERSION | awk '{ gsub(/\"/, \"\"); print }' | awk NF=NF RS='\r\n' OFS='&'", // Récupération de tout le fichier de version pour le parser et récupérer le nom des champs
+				'cpu_nb' => "cat /proc/sys/kernel/syno_CPU_info_core",
 				'cpu_freq' => [
-					1 => ['cmd', "cat /proc/sys/kernel/syno_CPU_info_clock 2>/dev/null"]
+					1 => ['cmd', "cat /proc/sys/kernel/syno_CPU_info_clock"]
 				],
 				'cpu_temp' => [
 					1 => ['cmd', "timeout 3 cat $(find /sys/devices/* -name temp*_input | head -1)"]
@@ -3212,45 +3212,45 @@ class Monitoring extends eqLogic {
 				'ARMv' => ['value', "asuswrt"],
 				'distri_bits' => ['cmd', $distri_bits_command_alt],
 				'distri_name' => ['value', ""],
-				'os_version' => "nvram get firmver 2>/dev/null",
-				'os_build' => "nvram get buildno 2>/dev/null",
-				'asuswrt_model' => "nvram get productid 2>/dev/null",
+				'os_version' => "nvram get firmver",
+				'os_build' => "nvram get buildno",
+				'asuswrt_model' => "nvram get productid",
 				# 'lan_ifname' => "nvram get lan_ifname 2>/dev/null",
 				# 'wan0_ifname' => "nvram get wan0_ifname 2>/dev/null",
-				'wan0_ip' => "nvram get wan0_realip_ip 2>/dev/null",
-				'cpu_nb' => "grep '^processor' /proc/cpuinfo 2>/dev/null | wc -l",
+				'wan0_ip' => "nvram get wan0_realip_ip",
+				'cpu_nb' => "grep '^processor' /proc/cpuinfo | wc -l",
 				'cpu_freq' => [
-					1 => ['cmd', "awk -v ORS=\"\" '/cpu MHz/{ if ($4 > max) max = $4; found=1 } END { if (found) print max }' /proc/cpuinfo 2>/dev/null"]
+					1 => ['cmd', "awk -v ORS=\"\" '/cpu MHz/{ if ($4 > max) max = $4; found=1 } END { if (found) print max }' /proc/cpuinfo"]
 				],
 				'cpu_temp' => [
-					1 => ['cmd', "cat /proc/dmu/temperature 2>/dev/null | grep -oE '[0-9]+'"],
-					2 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"]
+					1 => ['cmd', "cat /proc/dmu/temperature | grep -oE '[0-9]+'"],
+					2 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp"]
 				],
 				'hdd' => sprintf($hdd_command_alt, '/jffs$'),
-				'clients' => "cat /tmp/clientlist.json 2>/dev/null",
-				'fw_check' => "nvram get firmware_check 2>/dev/null",
-				'wifi2g_temp' => "wl -i eth1 phy_tempsense 2>/dev/null | grep -E '[0-9]+\.?[0-9]*' | awk '{ print $1 * .5 + 20 }'",
-				'wifi5g_temp' => "wl -i eth2 phy_tempsense 2>/dev/null | grep -E '[0-9]+\.?[0-9]*' | awk '{ print $1 * .5 + 20 }'",
+				'clients' => "cat /tmp/clientlist.json",
+				'fw_check' => "nvram get firmware_check",
+				'wifi2g_temp' => "wl -i eth1 phy_tempsense | grep -E '[0-9]+\.?[0-9]*' | awk '{ print $1 * .5 + 20 }'",
+				'wifi5g_temp' => "wl -i eth2 phy_tempsense | grep -E '[0-9]+\.?[0-9]*' | awk '{ print $1 * .5 + 20 }'",
 			],
 			'qnap' => [
 				'ARMv' => ['value', "qnap"],
-				'uname' => ['cmd', "uname -a 2>/dev/null"],
+				'uname' => ['cmd', "uname -a"],
 				# 'os_version' => "awk -v ORS=\"\" -F'=' '/^VERSION_ID/ { gsub(/\"/, \"\", $2); print $2 }' /etc/*-release 2>/dev/null",
-				'os_version' => "getcfg system version 2>/dev/null",
-				'os_build' => "getcfg system 'build number' 2>/dev/null",
-				'os_name' => "getcfg system 'os' 2>/dev/null",
+				'os_version' => "getcfg system version",
+				'os_build' => "getcfg system 'build number'",
+				'os_name' => "getcfg system 'os'",
 				'distri_bits' => ['value', ""],
 				'distri_name' => ['value', ""],
-				'qnap_model' =>  "getsysinfo model 2>/dev/null",
-				'cpu_nb' => "grep processor /proc/cpuinfo 2>/dev/null | wc -l",
+				'qnap_model' =>  "getsysinfo model",
+				'cpu_nb' => "grep processor /proc/cpuinfo | wc -l",
 				'cpu_freq' => [
-					1 => ['cmd', "awk -v ORS=\"\" '/cpu MHz/{ if ($4 > max) max = $4; found=1 } END { if (found) print max }' /proc/cpuinfo 2>/dev/null"]
+					1 => ['cmd', "awk -v ORS=\"\" '/cpu MHz/{ if ($4 > max) max = $4; found=1 } END { if (found) print max }' /proc/cpuinfo"]
 				],
 				'cpu_temp' => [
-					1 => ['cmd', "cat /sys/class/hwmon/hwmon0/temp1_input 2>/dev/null"],
-					2 => ['cmd', "cat /sys/class/hwmon/hwmon0/temp2_input 2>/dev/null"],
-					3 => ['cmd', "cat /sys/class/hwmon/hwmon1/temp1_input 2>/dev/null"],
-					4 => ['cmd', "cat /sys/class/hwmon/hwmon1/temp2_input 2>/dev/null"],
+					1 => ['cmd', "cat /sys/class/hwmon/hwmon0/temp1_input"],
+					2 => ['cmd', "cat /sys/class/hwmon/hwmon0/temp2_input"],
+					3 => ['cmd', "cat /sys/class/hwmon/hwmon1/temp1_input"],
+					4 => ['cmd', "cat /sys/class/hwmon/hwmon1/temp2_input"],
 				],
 				'hdd' => sprintf($hdd_command_qnap, '/share/CACHEDEV[1-9]_DATA$'),
 			],
@@ -3339,13 +3339,13 @@ class Monitoring extends eqLogic {
 		} elseif ($_networkCard == 'netauto') {
 			$networkCard_cmd = '';
 			if ($_archKey == 'FreeBSD') {
-				$networkCard_cmd = "ifconfig -u -l ether 2>/dev/null | awk -v ORS=\"\" '{ print $1 }'";
+				$networkCard_cmd = "ifconfig -u -l ether | awk -v ORS=\"\" '{ print $1 }'";
 			} elseif ($_archKey == 'piCorePlayer') {
 				$networkCard_cmd = "ifconfig | awk '/^[a-z]/ { iface=$1 } /inet / && $2 != \"addr:127.0.0.1\" { print iface, $2 }' | head -1 | awk -v ORS=\"\" -F'[: ]' '{ print $1 }'";
 			} elseif ($_archKey == 'asuswrt') {
-				$networkCard_cmd = "nvram get lan_ifname 2>/dev/null";
+				$networkCard_cmd = "nvram get lan_ifname";
 			} else {
-				$networkCard_cmd = "LC_ALL=C ip -o -f inet a 2>/dev/null | grep -Ev 'docker|127.0.0.1|127.0.1.1' | head -1 | awk '{ print $2 }' | awk -F'@' -v ORS=\"\" '{ print $1 }'";	
+				$networkCard_cmd = "LC_ALL=C ip -o -f inet a | grep -Ev 'docker|127.0.0.1|127.0.1.1' | head -1 | awk '{ print $2 }' | awk -F'@' -v ORS=\"\" '{ print $1 }'";
 			}
 			$networkCard = $_localorremote == 'local' ? $this->execSRV($networkCard_cmd, 'NetworkCard') : $this->execSSH($_hostId, $networkCard_cmd, 'NetworkCard');
 		} else {
@@ -4426,35 +4426,35 @@ class Monitoring extends eqLogic {
 					switch ($paramaction) {
 						case "reboot":
 							if ($isSynology) {
-								$rebootcmd = "timeout 3 sudo -S /sbin/shutdown -r now 2>/dev/null";
+								$rebootcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -r now";
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-REBOOT] Lancement commande distante REBOOT');
 							} elseif ($isQNAP) {
-								$rebootcmd = "sudo -S /sbin/reboot 2>/dev/null";
+								$rebootcmd = "sudo -S -p '' /sbin/reboot";
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-REBOOT] Lancement commande distante REBOOT');
 							} elseif ($isAsusWRT) {
 								// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
-								$rebootcmd = "reboot 2>/dev/null";
+								$rebootcmd = "reboot";
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-REBOOT] Lancement commande distante REBOOT');
 							} else {
-								$rebootcmd = "timeout 3 sudo -S reboot 2>/dev/null";
+								$rebootcmd = "timeout 3 sudo -S -p '' reboot";
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-REBOOT] Lancement commande distante REBOOT');
 							}
 							$reboot = $this->execSSH($hostId, $rebootcmd, 'Reboot');
 							break;
 						case "poweroff":
 							if ($isSynology) {
-								$poweroffcmd = 'timeout 3 sudo -S /sbin/shutdown -h now 2>/dev/null';
+								$poweroffcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -h now";
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-POWEROFF] Lancement commande distante POWEROFF');
 							} elseif ($isQNAP) {
-								$poweroffcmd = "sudo -S /sbin/poweroff 2>/dev/null";
+								$poweroffcmd = "sudo -S -p '' /sbin/poweroff";
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-POWEROFF] Lancement commande distante POWEROFF');
 							} elseif ($isAsusWRT) {
 								// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
 								// $poweroffcmd = "halt -p 2>/dev/null";
-								$poweroffcmd = "halt 2>/dev/null";
+								$poweroffcmd = "halt";
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-POWEROFF] Lancement commande distante POWEROFF');
 							} else {
-								$poweroffcmd = "timeout 3 sudo -S poweroff 2>/dev/null";
+								$poweroffcmd = "timeout 3 sudo -S -p '' poweroff";
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-POWEROFF] Lancement commande distante POWEROFF');
 							}
 							$poweroff = $this->execSSH($hostId, $poweroffcmd, 'PowerOff');
@@ -4470,11 +4470,11 @@ class Monitoring extends eqLogic {
 			switch ($paramaction) {
 				case "reboot":
 					if ($isSynology) {
-						$rebootcmd = "timeout 3 sudo -S /sbin/shutdown -r now 2>/dev/null";
+						$rebootcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -r now";
 						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-REBOOT] Lancement commande locale REBOOT');
 					} else {
 						// $rebootcmd = "timeout 3 sudo -S shutdown -r now 2>/dev/null";
-						$rebootcmd = "timeout 3 sudo -S reboot 2>/dev/null";
+						$rebootcmd = "timeout 3 sudo -S -p '' reboot";
 						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-REBOOT] Lancement commande locale REBOOT');
 					}
 					$reboot = $this->execSRV($rebootcmd, 'Reboot');
@@ -4482,11 +4482,11 @@ class Monitoring extends eqLogic {
 				case "poweroff":
 					if ($isSynology) {
 						// $poweroffcmd = 'sudo /sbin/shutdown -P now >/dev/null & /sbin/shutdown -P now >/dev/null';
-						$poweroffcmd = 'timeout 3 sudo -S /sbin/shutdown -h now 2>/dev/null';
+						$poweroffcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -h now";
 						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-POWEROFF] Lancement commande locale POWEROFF');
 					} else {
 						// $poweroffcmd = 'timeout 3 sudo -S shutdown -h now 2>/dev/null';
-						$poweroffcmd = "timeout 3 sudo -S poweroff 2>/dev/null";
+						$poweroffcmd = "timeout 3 sudo -S -p '' poweroff";
 						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-POWEROFF] Lancement commande locale POWEROFF');
 					}
 					$poweroff = $this->execSRV($poweroffcmd, 'PowerOff');

@@ -30,6 +30,14 @@ final class ExecSrvTest extends MonitoringTestCase {
         $this->assertSame(['[Jeedom][LOCAL-EXEC] Test Stderr :: oups'], $this->logMessagesContaining('Stderr', 'Monitoring', 'debug'));
     }
 
+    public function testMissingSourceGivesEmptyValueAndItsReason(): void {
+        // Source absente (capteur, fichier) : valeur vide, et la raison dans le log debug
+        $this->assertSame('', $this->jeedom()->execSRV('cat /monitoring-test-absent/temp1_input | head -1', 'Test'));
+        $stderr = $this->logMessagesContaining('Stderr', 'Monitoring', 'debug');
+        $this->assertCount(1, $stderr);
+        $this->assertStringContainsString('/monitoring-test-absent/temp1_input', $stderr[0]);
+    }
+
     public function testAnyShellSyntaxRunsWithTheTimeout(): void {
         $jeedom = $this->jeedom();
         $this->assertSame('/tmp', $jeedom->execSRV('cd /tmp && pwd', 'Test'));
