@@ -125,6 +125,17 @@ function Monitoring_update(): void {
             $Monitoring->save();
         }
 
+        // Commandes manquantes de l'équipement (nouvelles commandes du plugin) : créées par createCommands() seule, sans
+        // sauvegarde (ni postSave, ni relevé) ; les commandes existantes restent telles quelles ; une erreur ne concerne
+        // que cet équipement
+        try {
+            foreach ($Monitoring->createCommands() as $logicalId) {
+                log::add('Monitoring', 'info', '[' . $Monitoring->getName() . '][UPDATE] Command created: ' . $logicalId);
+            }
+        } catch (\Throwable $e) {
+            log::add('Monitoring', 'error', '[' . $Monitoring->getName() . '][UPDATE] Commands not created (error: ' . Monitoring::maskSecrets($e->getMessage()) . ')');
+        }
+
         // Convert Unite 'o' to 'Mo' for Network TX/RX
         // Convert Unite from 'Ko' to 'Mo' for HDD and Swap
         $_cmdArray = [

@@ -78,6 +78,20 @@ final class CommandsTest extends MonitoringTestCase {
         $this->assertSame($reference, self::commands(self::savedEquipment($name)));
     }
 
+    public function testOnlyMissingCommandsAreCreatedAndReturned(): void {
+        // Mise à jour du plugin : seules les commandes manquantes sont créées (et journalisées par install.php)
+        $eqLogic = self::savedEquipment('linux-distant');
+        $eqLogic->getCmd(null, 'memory_shared')->remove();
+        $eqLogic->getCmd(null, 'perso4')->remove();
+        $count = count($eqLogic->getCmd());
+        \JeedomCoreFake::$asyncCalls = []; // relevé lancé par la sauvegarde de la préparation
+
+        $this->assertSame(['memory_shared', 'perso4'], $eqLogic->createCommands());
+        $this->assertCount($count + 2, $eqLogic->getCmd());
+        $this->assertSame([], $eqLogic->createCommands(), 'rien à créer une seconde fois');
+        $this->assertSame([], \JeedomCoreFake::$asyncCalls, 'aucun relevé lancé');
+    }
+
     public function testExistingCommandIsNeverModified(): void {
         $eqLogic = self::savedEquipment('linux-distant');
         $memory = $eqLogic->getCmd(null, 'memory_used_percent');
