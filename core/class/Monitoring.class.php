@@ -2919,6 +2919,9 @@ class Monitoring extends eqLogic {
 		$network_ip_command = "LC_ALL=C ip -o -f inet a 2>/dev/null | awk -v iface=\"%s\" '$2 == iface { sub(/\/.*/, \"\", $4); print $4; exit }'";
 		$network_freebsd_command = "netstat -b -i -n -f inet | awk -v iface=\"%s\" '$1 == iface { print $1, $8, $11; exit }'";
 		$network_ip_freebsd_command = "ifconfig -u %s | awk '/inet / { print $2; exit }'";
+		// Zone thermique du processeur Intel, choisie par son type (le numéro d'une zone varie : ACPI, carte Wi-Fi…) ; « : »
+		// final : code de retour 0 quand la zone n'existe pas
+		$x86_pkg_temp_command = 'for z in /sys/class/thermal/thermal_zone*; do [ "$(cat $z/type 2>/dev/null)" = x86_pkg_temp ] && cat $z/temp 2>/dev/null && break; done; :';
 		$load_avg_command = "cat /proc/loadavg 2>/dev/null";
 		$uptime_command = "awk '{ print $1 }' /proc/uptime 2>/dev/null | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
 		$release_command = "awk -F'=' '/%s/ { print $2 }' /etc/*-release 2>/dev/null | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
@@ -2971,11 +2974,11 @@ class Monitoring extends eqLogic {
 				'cpu_nb' => $cpu_nb_x86_command,
 				'cpu_freq' => $cpu_freq_x86_array,
 				'cpu_temp' => [
-					1 => ['file', "/sys/devices/virtual/thermal/thermal_zone0/temp"], // OK Dell Wyse
-					2 => ['file', "/sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input"], // OK AOpen DE2700 ; temp1 : processeur entier (Package)
-					3 => ['cmd', "timeout 3 cat $(find /sys/devices/* -name temp*_input | head -1) 2>/dev/null"], // OK AMD Ryzen
-					4 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"], // OK by sensors
-					5 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"MB Temperature\")) { printf(\"%f\",$3);} }'"] // OK by sensors MB
+					// Capteurs du processeur seulement (ni zone thermique choisie par son numéro, ni premier capteur venu)
+					1 => ['file', "/sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input"], // Intel (coretemp) ; temp1 : processeur entier (Package)
+					2 => ['file', "/sys/bus/pci/drivers/k10temp/*/hwmon/hwmon*/temp1_input"], // AMD Ryzen, EPYC (k10temp) : Tctl
+					3 => ['cmd', $x86_pkg_temp_command], // Intel sans capteur coretemp exposé
+					4 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"] // lm-sensors : ligne Package
 				],
 			],
 			'aarch64' => [
@@ -2985,8 +2988,7 @@ class Monitoring extends eqLogic {
 					2 => ['file', "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"]
 				],
 				'cpu_temp' => [
-					1 => ['file', "/sys/class/thermal/thermal_zone0/temp"], // OK RPi2/3, Odroid
-					2 => ['file', "/sys/devices/platform/sunxi-i2c.0/i2c-0/0-0034/temp1"] // OK Banana Pi (Cubie sûrement un jour...)
+					1 => ['file', "/sys/class/thermal/thermal_zone0/temp"] // OK RPi2/3, Odroid : zone du processeur (cpu-thermal)
 				],
 			],
 			'armv6l' => [
@@ -3052,8 +3054,7 @@ class Monitoring extends eqLogic {
 					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"]
 				],
 				'cpu_temp' => [				
-					1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"], // OK RPi2
-					2 => ['cmd', "cat /sys/devices/platform/sunxi-i2c.0/i2c-0/0-0034/temp1_input 2>/dev/null"] // OK Banana Pi (Cubie sûrement un jour...)
+					1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"] // OK RPi2 : zone du processeur (cpu-thermal)
 				],
 				'hdd' => sprintf($hdd_command, '/$')
 			],
@@ -3064,12 +3065,11 @@ class Monitoring extends eqLogic {
 				'cpu_nb' => $cpu_nb_x86_command,
 				'cpu_freq' => $cpu_freq_x86_array,
 				'cpu_temp' => [
-					1 => ['cmd', "cat /sys/devices/virtual/thermal/thermal_zone0/temp 2>/dev/null"], // Default
-					2 => ['cmd', "cat /sys/devices/virtual/thermal/thermal_zone1/temp 2>/dev/null"], // Default Zone 1
-					3 => ['cmd', "cat /sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input 2>/dev/null | head -1"], // OK AOpen DE2700 ; temp1 : processeur entier (Package)
-					4 => ['cmd', "timeout 3 cat $(find /sys/devices/* -name temp*_input | head -1) 2>/dev/null"], // OK Search temp?_input
-					5 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"], // OK by sensors
-					6 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"MB Temperature\")) { printf(\"%f\",$3);} }'"] // OK by sensors
+					// Capteurs du processeur seulement (ni zone thermique choisie par son numéro, ni premier capteur venu)
+					1 => ['cmd', "cat /sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input 2>/dev/null | head -1"], // Intel (coretemp) ; temp1 : processeur entier (Package)
+					2 => ['cmd', "cat /sys/bus/pci/drivers/k10temp/*/hwmon/hwmon*/temp1_input 2>/dev/null | head -1"], // AMD Ryzen, EPYC (k10temp) : Tctl
+					3 => ['cmd', $x86_pkg_temp_command], // Intel sans capteur coretemp exposé
+					4 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"] // lm-sensors : ligne Package
 				],
 				'hdd' => [
 					1 => ['cmd', sprintf($hdd_command, '/$')],
@@ -3186,8 +3186,7 @@ class Monitoring extends eqLogic {
 				],
 				'cpu_temp' => [
 					1 => ['cmd', "cat /proc/dmu/temperature 2>/dev/null | grep -oE '[0-9]+'"],
-					2 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"],
-					3 => ['cmd', "cat /sys/class/thermal/cooling_device0/cur_state 2>/dev/null"]
+					2 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"]
 				],
 				'hdd' => sprintf($hdd_command_alt, '/jffs$'),
 				'clients' => "cat /tmp/clientlist.json 2>/dev/null",

@@ -42,8 +42,7 @@
             "HDD",
             "CPUFreq-1",
             "CPUTemp-3",
-            "CPUTemp-4",
-            "CPUTemp-5"
+            "CPUTemp-4"
         ],
         "values": {
             "cnx_ssh": "No",
@@ -521,8 +520,7 @@
             "HDD",
             "CPUFreq-1",
             "CPUTemp-3",
-            "CPUTemp-4",
-            "CPUTemp-5"
+            "CPUTemp-4"
         ],
         "values": {
             "cnx_ssh": "No",
@@ -717,8 +715,7 @@
             "HDD",
             "CPUFreq-1",
             "CPUTemp-3",
-            "CPUTemp-4",
-            "CPUTemp-5"
+            "CPUTemp-4"
         ],
         "values": {
             "cnx_ssh": "No",
