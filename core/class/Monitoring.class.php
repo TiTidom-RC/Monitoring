@@ -3911,7 +3911,8 @@ class Monitoring extends eqLogic {
 			$syno_model = $syno_version_file = $qnap_model_value = $os_build_value = $os_name_value = null;
 			$asus_model_value = $asus_fw_check_value = $asus_clients_value = null;
 			$asus_wifi2g_temp_value = $asus_wifi5g_temp_value = $asus_wan0_ip_value = null;
-			$perso1 = $perso2 = $perso3 = $perso4 = '';
+			/** @var array<string, string> résultat des commandes personnalisées configurées, par commande (perso1 à perso4) */
+			$persoValues = [];
 			$multi_if_values = [];
 			/** @var array<string, string> valeur brute de chaque volume Synology relevé (voir SYNO_VOLUMES) */
 			$synoHddValues = [];
@@ -4072,21 +4073,13 @@ class Monitoring extends eqLogic {
 
 					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] NbCPU = ' . $cpu_nb . ' | CPUFreq = ' . $cpu_freq . ' (Id: ' . $cpu_freq_id . ') | CPUTemp = ' . $cpu_temp . ' (Id: ' . $cpu_temp_id . ')');
 
-					// Perso1 Command
-					$perso1_cmd = $this->getCmdPerso('perso1');
-					$perso1 = !empty($perso1_cmd) ? $this->execSSH($hostId, $perso1_cmd, 'Perso1', $cmd_delay, true) : '';
-
-					// Perso2 Command
-					$perso2_cmd = $this->getCmdPerso('perso2');
-					$perso2 = !empty($perso2_cmd) ? $this->execSSH($hostId, $perso2_cmd, 'Perso2', $cmd_delay, true) : '';
-
-					// Perso3 Command
-					$perso3_cmd = $this->getCmdPerso('perso3');
-					$perso3 = !empty($perso3_cmd) ? $this->execSSH($hostId, $perso3_cmd, 'Perso3', $cmd_delay, true) : '';
-
-					// Perso4 Command
-					$perso4_cmd = $this->getCmdPerso('perso4');
-					$perso4 = !empty($perso4_cmd) ? $this->execSSH($hostId, $perso4_cmd, 'Perso4', $cmd_delay, true) : '';
+					// Commandes personnalisées : seules celles qui ont une commande sont relevées (Perso1 à Perso4)
+					foreach (['perso1', 'perso2', 'perso3', 'perso4'] as $persoKey) {
+						$persoCmd = $this->getCmdPerso($persoKey);
+						if ($persoCmd !== '') {
+							$persoValues[$persoKey] = $this->execSSH($hostId, $persoCmd, ucfirst($persoKey), $cmd_delay, true);
+						}
+					}
 
 					// Fermeture dès la dernière commande ; après une erreur, par le finally
 					$this->closeSSH($openHostId);
@@ -4146,21 +4139,13 @@ class Monitoring extends eqLogic {
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] ReseauRXTX = ' . $network_value . ' | ReseauIP = ' . $network_ip_value);
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] NbCPU = ' . $cpu_nb . ' | CPUFreq = ' . $cpu_freq . ' (Id: ' . $cpu_freq_id . ') | CPUTemp = ' . $cpu_temp . ' (Id: ' . $cpu_temp_id . ')');
 
-				// Perso1 Command
-				$perso1_cmd = $this->getCmdPerso('perso1');
-				$perso1 = !empty($perso1_cmd) ? $this->execSRV($perso1_cmd, 'Perso1', true, $cmd_delay) : '';
-
-				// Perso2 Command
-				$perso2_cmd = $this->getCmdPerso('perso2');
-				$perso2 = !empty($perso2_cmd) ? $this->execSRV($perso2_cmd, 'Perso2', true, $cmd_delay) : '';
-
-				// Perso3 Command
-				$perso3_cmd = $this->getCmdPerso('perso3');
-				$perso3 = !empty($perso3_cmd) ? $this->execSRV($perso3_cmd, 'Perso3', true, $cmd_delay) : '';
-
-				// Perso4 Command
-				$perso4_cmd = $this->getCmdPerso('perso4');
-				$perso4 = !empty($perso4_cmd) ? $this->execSRV($perso4_cmd, 'Perso4', true, $cmd_delay) : '';
+				// Commandes personnalisées : seules celles qui ont une commande sont relevées (Perso1 à Perso4)
+				foreach (['perso1', 'perso2', 'perso3', 'perso4'] as $persoKey) {
+					$persoCmd = $this->getCmdPerso($persoKey);
+					if ($persoCmd !== '') {
+						$persoValues[$persoKey] = $this->execSRV($persoCmd, ucfirst($persoKey), true, $cmd_delay);
+					}
+				}
 			}
 	
 			// Traitement des données récupérées
@@ -4286,10 +4271,6 @@ class Monitoring extends eqLogic {
 						'cpu_temp' => $cpu_temp,
 						'cpu_nb' => $cpu_nb,
 						'cpu_freq' => $cpu_freq,
-						'perso1' => $perso1,
-						'perso2' => $perso2,
-						'perso3' => $perso3,
-						'perso4' => $perso4
 					];
 					
 					// Ajout des données des cartes réseau supplémentaires dans $dataresult
@@ -4313,10 +4294,6 @@ class Monitoring extends eqLogic {
 						'swap_free_percent' => 1,
 						'memory_available_percent' => 1,
 						'cpu_temp' => 1,
-						'perso1' => 2,
-						'perso2' => 2,
-						'perso3' => 2,
-						'perso4' => 2
 					];
 
 					$dataresult = array_merge($dataresult, $synoResults);
@@ -4354,8 +4331,11 @@ class Monitoring extends eqLogic {
 						'Fréquence CPU' => [$cpuFreqRead, ['cpu_freq']],
 						'Température CPU' => [$cpuTempRead, ['cpu_temp']],
 					];
-					foreach (['perso1' => $perso1, 'perso2' => $perso2, 'perso3' => $perso3, 'perso4' => $perso4] as $persoKey => $persoValue) {
-						$readGroups[ucfirst($persoKey)] = [(string) $persoValue !== '', [$persoKey]];
+					// Commandes personnalisées relevées (configurées) : valeur, statistiques et suivi de leur lecture
+					foreach ($persoValues as $persoKey => $persoValue) {
+						$dataresult[$persoKey] = $persoValue;
+						$dataresult_stats[$persoKey] = 2;
+						$readGroups[ucfirst($persoKey)] = [$persoValue !== '', [$persoKey]];
 					}
 					foreach ($multi_if_values as $if_safe => $if_data) {
 						$readGroups['Réseau ' . $cartesreseau_multi[$if_safe]] = [(string) $if_data['network_value'] !== '', ['network_' . $if_safe, 'network_infos_' . $if_safe, 'network_tx_' . $if_safe, 'network_rx_' . $if_safe, 'network_name_' . $if_safe, 'network_ip_' . $if_safe]];

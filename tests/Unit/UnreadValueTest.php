@@ -31,6 +31,7 @@ final class UnreadValueTest extends MonitoringTestCase {
             $this->probe->setConfiguration($key, $value);
         }
         $this->probe->save();
+        $this->probe->persoCommands = $scenario['persoCommands'];
         $this->outputs = $scenario['outputs'];
     }
 
@@ -77,6 +78,14 @@ final class UnreadValueTest extends MonitoringTestCase {
         $values = $this->collect(['CPUTemp-1' => '']);
         $this->assertArrayNotHasKey('cpu_temp', $values);
         $this->assertSame([], $this->stateLogs());
+    }
+
+    public function testCustomCommandWithoutCommandIsIgnored(): void {
+        // Scénario : Perso1 configurée (cat /tmp/valeur), Perso2 à Perso4 sans commande
+        $values = $this->collect(['Perso1' => '']);
+        $this->assertArrayNotHasKey('perso1', $values);
+        $this->assertArrayNotHasKey('perso2', $values);
+        $this->assertSame(['[Équipement][VALUES] Perso1 : pas de valeur, commandes non mises à jour'], $this->logMessagesContaining('Perso', 'Monitoring', 'debug'));
     }
 
     public function testNoSwapPublishesNoPercentage(): void {
