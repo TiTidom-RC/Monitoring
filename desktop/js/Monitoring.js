@@ -32,7 +32,7 @@ const SELECTORS = Object.freeze({
 // Liste des commandes pouvant être historisées (en constant pour performance)
 const HISTORIZED_COMMANDS = Object.freeze([
   'cron_status', 'uptime_sec', 'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn',
-  'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_available',
+  'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_shared', 'memory_available',
   'memory_free_percent', 'memory_used_percent', 'memory_available_percent',
   'swap_free_percent', 'swap_used_percent', 'swap_total', 'swap_used', 'swap_free',
   'network_tx', 'network_rx', 'hdd_total', 'hdd_used', 'hdd_free',

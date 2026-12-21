@@ -94,4 +94,16 @@ final class UnreadValueTest extends MonitoringTestCase {
         $this->assertArrayNotHasKey('swap_free_percent', $values);
         $this->assertArrayNotHasKey('swap_used_percent', $values);
     }
+
+    public function testUnreadableAnswerIsNotPublishedAsZeros(): void {
+        $this->assertArrayHasKey('hdd_free_percent', $this->collect());
+
+        // df affiche « - » quand il ne connaît pas la taille : ni 0 % libre ni alerte, la dernière valeur reste
+        $values = $this->collect(['HDD-1' => '- - - -']);
+        $this->assertArrayNotHasKey('hdd_free_percent', $values);
+        $this->assertArrayNotHasKey('hdd_total', $values);
+        $this->assertArrayHasKey('memory_available_percent', $values, 'les autres valeurs sont publiées');
+        $this->assertSame(['[Équipement][VALUES] Disk: no value on this collection, last value kept'], $this->stateLogs());
+        $this->assertSame(['[Équipement][VALUES] HDD: unreadable answer (- - - -)'], $this->logMessagesContaining('unreadable answer', 'Monitoring', 'debug'));
+    }
 }

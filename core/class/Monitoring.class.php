@@ -750,6 +750,24 @@ class Monitoring extends eqLogic {
 			$orderCmd++;
 		}
 
+		$MonitoringCmd = $this->getCmd(null, 'memory_shared');
+		if (!is_object($MonitoringCmd)) {
+			$MonitoringCmd = new MonitoringCmd();
+			$MonitoringCmd->setName(__('Mémoire Partagée', __FILE__));
+			$MonitoringCmd->setEqLogic_id($this->getId());
+			$MonitoringCmd->setLogicalId('memory_shared');
+			$MonitoringCmd->setType('info');
+			$MonitoringCmd->setSubType('numeric');
+			$MonitoringCmd->setUnite('Mo');
+			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
+			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
+			$MonitoringCmd->setIsVisible(0);
+			$MonitoringCmd->setOrder($orderCmd++);
+			$MonitoringCmd->save();
+		} else {
+			$orderCmd++;
+		}
+
 		$MonitoringCmd = $this->getCmd(null, 'memory_available');
 		if (!is_object($MonitoringCmd)) {
 			$MonitoringCmd = new MonitoringCmd();
@@ -2955,7 +2973,10 @@ class Monitoring extends eqLogic {
 		// Lorsque la commande getconf n'est pas disponible
 		$distri_bits_command_alt = "uname -m | grep -q '64' && echo \"64\" || echo \"32\"";
 
-		$memory_command = "LC_ALL=C free | grep 'Mem' | head -1 | awk '{ print $2,$3,$4,$6,$7 }'";
+		// Mémoire sous Linux (FreeBSD a sa propre commande, plus bas) : champs utiles de /proc/meminfo (valeurs du noyau, en
+		// Ko, jamais traduites, quelle que soit la version de free), « Nom: valeur » sur une ligne ; les calculs sont faits
+		// par formatMemory()
+		$memory_command = "awk -v ORS=' ' '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable|Shmem):/ { print $1, $2 }' /proc/meminfo";
 		$swap_command = "LC_ALL=C free | awk -F':' '/Swap/ { print $2 }' | awk '{ print $1,$2,$3}'";
 		// Carte réseau trouvée par son nom exact (ni un VLAN eth0.100@eth0, ni un nom proche comme veth0), une seule ligne
 		// ou une seule adresse ; /proc/net/dev : « nom: » suivi ou non d'une espace (le premier « : » devient une espace)
@@ -3153,6 +3174,7 @@ class Monitoring extends eqLogic {
 				'os_version' => sprintf($release_command, '^VERSION_ID'),
 				'uptime' => "sysctl -n kern.boottime | awk -v ORS=\"\" -F'[{}=,]' '{gsub(/ /, \"\", $3); gsub(/ /, \"\", $5); print $3 \".\" $5}'",
 				'load_avg' => "sysctl -n vm.loadavg | awk '{ print $2, $3, $4 }'",
+				// Pas de /proc/meminfo : « total utilisée libre cache disponible » en octets, calculés à partir de sysctl
 				'memory' => "total=\$(sysctl -n hw.physmem); pagesize=\$(sysctl -n hw.pagesize); free=\$((\$(sysctl -n vm.stats.vm.v_free_count) * \$pagesize)); inactive=\$(($(sysctl -n vm.stats.vm.v_inactive_count) * \$pagesize)); cache=\$((\$(sysctl -n vm.stats.vm.v_cache_count) * \$pagesize)); wired=\$((\$(sysctl -n vm.stats.vm.v_wire_count) * \$pagesize)); used=\$((\$total - (\$free + \$inactive + \$cache))); available=\$((\$free + \$inactive + \$cache)); echo \"\$total \$used \$free \$cache \$available\"",
 				'swap' => "swapinfo | awk 'NR>1 {print $2, $3, $4}'",
 				'network' => sprintf($network_freebsd_command, $cartereseau), // on récupère le nom de la carte en plus pour l'afficher dans les infos
@@ -3617,19 +3639,14 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * @return array{float, float, float, float, float, string} total, utilisé et libre en Mo, utilisé et libre en %, texte
+	 * Swap relevé : « total utilisé libre » en Ko.
+	 *
+	 * @return array{float, float, float, float, float, string}|null total, utilisé et libre en Mo, utilisé et libre en %, texte ; null si la réponse est illisible (valeur non relevée)
 	 */
-	public function formatSwap(string $_swap, string $_equipement): array {
-		// Total, Used, Free, Used %, Free %, Text
-		$result = [0.00, 0.00, 0.00, 0.0, 0.0, ''];
-
-		if (empty($_swap)) {
-			return $result;
-		}
-
-		$swap_data = explode(' ', $_swap);
-		if (count($swap_data) != 3) {
-			return $result;
+	public function formatSwap(string $_swap, string $_equipement): ?array {
+		$swap_data = explode(' ', trim($_swap));
+		if (count($swap_data) != 3 || !self::allDigits($swap_data)) {
+			return self::unreadable($_equipement, 'Swap', $_swap);
 		}
 
 		// Total, Used, Free, Used %, Free %, Text
@@ -3654,104 +3671,77 @@ class Monitoring extends eqLogic {
 		$swap_used = $swap_used != 0 ? round($swap_used / 1024, 2) : 0.00;
 		$swap_free = $swap_free != 0 ? round($swap_free / 1024, 2) : 0.00;
 
-		$result = [$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap];
-		return $result;
+		return [$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap];
 	}
 
 	/**
-	 * @return array{float|int, float|int, float|int, float|int, float|int, float, float, float, string} total, utilisée, libre, cache, disponible en Mo, utilisée, libre et disponible en %, texte
+	 * Mémoire relevée. Linux : champs de /proc/meminfo en Ko, « Nom: valeur » sur une ligne (voir getCommands). FreeBSD : « total utilisée libre cache disponible » en octets, calculés par sa commande (sysctl).
+	 * Utilisée = total − disponible : la mémoire qu'un programme ne peut pas obtenir, comme le « used » de free récent ;
+	 * le cache que le système peut libérer n'en fait pas partie.
+	 *
+	 * @return array{float|int, float|int, float|int, float|int, float|int, float, float, float, string, float|int|null}|null total, utilisée, libre, cache, disponible en Mo, utilisée, libre et disponible en %, texte, partagée en Mo (null si non relevée) ; null si la réponse est illisible (valeur non relevée)
 	 */
-	public function formatMemory(string $_memory, string $_archKey, string $_equipement): array {
-		$result = [0, 0, 0, 0, 0, 0.0, 0.0, 0.0, ''];
-
-		if (empty($_memory)) {
-			return $result;
+	public function formatMemory(string $_memory, string $_archKey, string $_equipement): ?array {
+		if (stripos($_archKey, 'FreeBSD') !== false) {
+			$memory_data = explode(' ', trim($_memory));
+			if (count($memory_data) != 5 || !self::allDigits($memory_data)) {
+				return self::unreadable($_equipement, 'Memory', $_memory);
+			}
+			$memory_total = (int) ((int) $memory_data[0] / 1024);
+			$memory_used = (int) ((int) $memory_data[1] / 1024);
+			$memory_free = (int) ((int) $memory_data[2] / 1024);
+			$memory_buffcache = (int) ((int) $memory_data[3] / 1024);
+			$memory_available = (int) ((int) $memory_data[4] / 1024);
+			$memory_shared = null;
+		} else {
+			// « Nom: valeur », dans n'importe quel ordre
+			preg_match_all('/([A-Za-z]+):\s*(\d+)/', $_memory, $matches, PREG_SET_ORDER);
+			$fields = [];
+			foreach ($matches as [, $name, $value]) {
+				$fields[$name] = (int) $value;
+			}
+			if (!isset($fields['MemTotal'], $fields['MemFree'], $fields['Buffers'], $fields['Cached'])) {
+				return self::unreadable($_equipement, 'Memory', $_memory);
+			}
+			$memory_total = $fields['MemTotal'];
+			$memory_free = $fields['MemFree'];
+			// Cache : buff/cache de free (tampons, cache des fichiers, cache récupérable du noyau)
+			$memory_buffcache = $fields['Buffers'] + $fields['Cached'] + ($fields['SReclaimable'] ?? 0);
+			// Noyau antérieur à 3.14, sans MemAvailable : estimation de l'ancienne commande free (ligne
+			// « -/+ buffers/cache »)
+			$memory_available = $fields['MemAvailable'] ?? $memory_free + $fields['Buffers'] + $fields['Cached'];
+			$memory_used = $memory_total - $memory_available;
+			// Mémoire partagée (tmpfs, /dev/shm…) : comptée dans le cache, mais non libérable
+			$memory_shared = $fields['Shmem'] ?? null;
 		}
 
-		// if (stripos($_archKey, 'FreeBSD') === false) {
-			$memory_data = explode(' ', $_memory);
-			if (count($memory_data) != 5) {
-				return $result;
-			}
+		log::add('Monitoring', 'debug', '['. $_equipement .'] Memory :: Total = ' . $memory_total . ' | Used = ' . $memory_used . ' | Free = ' . $memory_free . ' | Buff/Cache = ' . $memory_buffcache . ' | Available = ' . $memory_available . ' | Shared = ' . ($memory_shared ?? 'N/A'));
 
-			// Total, Used, Free, Buff/Cache, Available, Used %, Free %, Buff/Cache %, Text
+		if ($memory_total != 0) {
+			$memory_used_percent = round($memory_used / $memory_total * 100, 1);
+			$memory_free_percent = round($memory_free / $memory_total * 100, 1);
+			$memory_available_percent = round($memory_available / $memory_total * 100, 1);
+		} else {
+			$memory_used_percent = 0.0;
+			$memory_free_percent = 0.0;
+			$memory_available_percent = 0.0;
+		}
 
-			if (stripos($_archKey, 'FreeBSD') !== false) {
-				$memory_total = (int) ((int) $memory_data[0] / 1024);
-				$memory_used = (int) ((int) $memory_data[1] / 1024);
-				$memory_free = (int) ((int) $memory_data[2] / 1024);
-				$memory_buffcache = (int) ((int) $memory_data[3] / 1024);
-				$memory_available = (int) ((int) $memory_data[4] / 1024);
-			} else {
-				$memory_total = (int) $memory_data[0];
-				$memory_used = (int) $memory_data[1];
-				$memory_free = (int) $memory_data[2];
-				$memory_buffcache = (int) $memory_data[3];
-				$memory_available = (int) $memory_data[4];
-			}
+		log::add('Monitoring', 'debug', '['. $_equipement .'] Memory % :: Used = ' . $memory_used_percent . '% | Free = ' . $memory_free_percent . '% | Available = ' . $memory_available_percent . '%');
 
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory :: Total = ' . $memory_total . ' | Used = ' . $memory_used . ' | Free = ' . $memory_free . ' | Buff/Cache = ' . $memory_buffcache . ' | Available = ' . $memory_available);
+		$memory = __('Total', __FILE__) . ' : ' . $this->formatSize($memory_total, 'Ko') . ' - ' . __('Utilisée', __FILE__) . ' : ' . $this->formatSize($memory_used, 'Ko') . ' - ' . __('Disponible', __FILE__) . ' : ' . $this->formatSize($memory_available, 'Ko');
+		
+		// Convert to Mo, source in Ko. it's to avoid problem with big values in Jeedom History DB
+		$memory_total = $memory_total != 0 ? round($memory_total / 1024, 2) : 0.00;
+		$memory_used = $memory_used != 0 ? round($memory_used / 1024, 2) : 0.00;
+		$memory_free = $memory_free != 0 ? round($memory_free / 1024, 2) : 0.00;
+		$memory_buffcache = $memory_buffcache != 0 ? round($memory_buffcache / 1024, 2) : 0.00;
+		$memory_available = $memory_available != 0 ? round($memory_available / 1024, 2) : 0.00;
+		if ($memory_shared !== null) {
+			$memory_shared = $memory_shared != 0 ? round($memory_shared / 1024, 2) : 0.00;
+		}
 
-			if ($memory_total != 0) {
-				$memory_used_percent = round(($memory_used + $memory_buffcache) / $memory_total * 100, 1);
-				$memory_free_percent = round($memory_free / $memory_total * 100, 1);
-				$memory_available_percent = round($memory_available / $memory_total * 100, 1);
-			} else {
-				$memory_used_percent = 0.0;
-				$memory_free_percent = 0.0;
-				$memory_available_percent = 0.0;
-			}
-
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory % :: Used = ' . $memory_used_percent . '% | Free = ' . $memory_free_percent . '% | Available = ' . $memory_available_percent . '%');
-
-			$memory = __('Total', __FILE__) . ' : ' . $this->formatSize($memory_total, 'Ko') . ' - ' . __('Utilisée', __FILE__) . ' : ' . $this->formatSize($memory_used, 'Ko') . ' - ' . __('Disponible', __FILE__) . ' : ' . $this->formatSize($memory_available, 'Ko');
-			
-			// Convert to Mo, source in Ko. it's to avoid problem with big values in Jeedom History DB
-			$memory_total = $memory_total != 0 ? round($memory_total / 1024, 2) : 0.00;
-			$memory_used = $memory_used != 0 ? round($memory_used / 1024, 2) : 0.00;
-			$memory_free = $memory_free != 0 ? round($memory_free / 1024, 2) : 0.00;
-			$memory_buffcache = $memory_buffcache != 0 ? round($memory_buffcache / 1024, 2) : 0.00;
-			$memory_available = $memory_available != 0 ? round($memory_available / 1024, 2) : 0.00;
-			
-			$result = [$memory_total, $memory_used, $memory_free, $memory_buffcache, $memory_available, $memory_used_percent, $memory_free_percent, $memory_available_percent, $memory];
-
-		/* } else {
-			// FreeBSD
-			$memory_data = explode(' ', $_memory);
-			if (count($memory_data) != 2) {
-				return $result;
-			}
-
-			// Total, Used*, Free, Buff/Cache = N/A, Available = N/A, Free %, Used %, Text
-			$memory_total = (int) $memory_data[0];
-			$memory_free = (int) $memory_data[1];
-			$memory_used = $memory_total - $memory_free;
-
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Total :: ' . $memory_total);
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Free :: ' . $memory_free);
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Used :: ' . $memory_used);
-
-			if ($memory_total != 0) {
-				$memory_free_percent = round($memory_free / $memory_total * 100, 1);
-				$memory_used_percent = round($memory_used / $memory_total * 100, 1);
-			} else {
-				$memory_free_percent = 0.0;
-				$memory_used_percent = 0.0;
-			}
-
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Free % :: ' . $memory_free_percent);
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Used % :: ' . $memory_used_percent);
-
-			$memory = __('Total', __FILE__) . ' : ' . $this->formatSize($memory_total, 'Ko') . ' - ' . __('Utilisée', __FILE__) . ' : ' . $this->formatSize($memory_used, 'Ko') . ' - ' . __('Libre', __FILE__) . ' : ' . $this->formatSize($memory_free, 'Ko');
-			
-			// Convert to Mo, source in Ko. it's to avoid problem with big values in Jeedom History DB
-			$memory_total = $memory_total != 0 ? round($memory_total / 1024, 2) : 0.00;
-			$memory_used = $memory_used != 0 ? round($memory_used / 1024, 2) : 0.00;
-			$memory_free = $memory_free != 0 ? round($memory_free / 1024, 2) : 0.00;
-
-			$result = [$memory_total, $memory_used, $memory_free, 0, 0, $memory_used_percent, $memory_free_percent, 0.0, $memory];
-		} */
-		return $result;
+		return [$memory_total, $memory_used, $memory_free, $memory_buffcache, $memory_available, $memory_used_percent, $memory_free_percent, $memory_available_percent, $memory, $memory_shared];
 	}
 
 	/**
@@ -3778,18 +3768,15 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * @return array{float, float, float, float, float, string} total, utilisé et libre en Mo, utilisé et libre en %, texte
+	 * Disque relevé : « total utilisé libre utilisé% » en Ko (df -P). Une taille non numérique (« - », que df affiche pour
+	 * certains systèmes de fichiers) rend la réponse illisible.
+	 *
+	 * @return array{float, float, float, float, float, string}|null total, utilisé et libre en Mo, utilisé et libre en %, texte ; null si la réponse est illisible (valeur non relevée)
 	 */
-	public function formatHDD(string $hdd_value, string $hdd_name, string $equipement): array {
-		$result = [0.00, 0.00, 0.00, 0.0, 0.0, '']; // Total, Used, Free, Used %, Free %, Text
-
-		if (empty($hdd_value)) {
-			return $result;
-		}
-
-		$hdd_data = explode(' ', $hdd_value);
-		if (count($hdd_data) != 4) {
-			return $result;
+	public function formatHDD(string $hdd_value, string $hdd_name, string $equipement): ?array {
+		$hdd_data = explode(' ', trim($hdd_value));
+		if (count($hdd_data) != 4 || !self::allDigits(array_slice($hdd_data, 0, 3))) {
+			return self::unreadable($equipement, $hdd_name, $hdd_value);
 		}
 
 		$hdd_total = (int) $hdd_data[0];
@@ -3812,8 +3799,33 @@ class Monitoring extends eqLogic {
 		$hdd_free = $hdd_free != 0 ? round($hdd_free / 1024, 2) : 0.00;
 
 		// HDD Total, Used, Free, Used %, Free %, Text
-		$result = [$hdd_total, $hdd_used, $hdd_free, $hdd_used_percent, $hdd_free_percent, $hdd];			
-		return $result;	
+		return [$hdd_total, $hdd_used, $hdd_free, $hdd_used_percent, $hdd_free_percent, $hdd];
+	}
+
+	/**
+	 * Champs d'une réponse tous composés de chiffres (entiers positifs).
+	 *
+	 * @param list<string> $fields
+	 */
+	private static function allDigits(array $fields): bool {
+		foreach ($fields as $field) {
+			if (!ctype_digit($field)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Réponse d'une commande de relevé qui n'a pas le format attendu : la valeur est non relevée (null, voir
+	 * publishOnlyRead) au lieu de valeurs à 0. La réponse est journalisée en debug, sauf si elle est vide (la commande
+	 * l'a déjà journalisée).
+	 */
+	private static function unreadable(string $equipement, string $label, string $answer): null {
+		if (trim($answer) !== '') {
+			log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] ' . $label . ': unreadable answer (' . self::maskSecrets(trim($answer)) . ')');
+		}
+		return null;
 	}
 
 	public function formatSize(int $size, string $start = 'o'): string {
@@ -4167,6 +4179,8 @@ class Monitoring extends eqLogic {
 					$synoResults = [];
 					/** @var array<string, int> précision des statistiques des volumes Synology, par commande */
 					$synoStats = [];
+					/** @var array<string, bool> volume Synology relevé (réponse lisible), par volume */
+					$synoRead = [];
 					if ($isSynology) {
 						// Syno DistriName (New)
 						$distri_name = isset($syno_version_file, $syno_model) ? $this->getSynoVersion($syno_version_file, $syno_model, $equipement) : '';
@@ -4177,7 +4191,10 @@ class Monitoring extends eqLogic {
 							if ($this->getConfiguration($configKey) != '1') {
 								continue;
 							}
-							[$total, $used, $free, $usedPercent, $freePercent, $text] = isset($synoHddValues[$volume]) ? $this->formatHDD($synoHddValues[$volume], $formatName, $equipement) : [0, 0, 0, 0.0, 0.0, ''];
+							// Volume absent de la réponse ou illisible : non relevé (null)
+							$synoHdd = isset($synoHddValues[$volume]) ? $this->formatHDD($synoHddValues[$volume], $formatName, $equipement) : null;
+							$synoRead[$volume] = $synoHdd !== null;
+							[$total, $used, $free, $usedPercent, $freePercent, $text] = $synoHdd ?? array_fill(0, 6, null);
 							$prefix = 'syno_' . $volume;
 							$synoResults += [
 								$prefix => $text,
@@ -4223,16 +4240,20 @@ class Monitoring extends eqLogic {
 					[$load_avg_1mn, $load_avg_5mn, $load_avg_15mn, $load_avg] = $this->formatLoadAvg($load_avg_value);
 	
 					// Memory (New)
-					[$memory_total, $memory_used, $memory_free, $memory_buffcache, $memory_available, $memory_used_percent, $memory_free_percent, $memory_available_percent, $memory] = $this->formatMemory($memory_value, $archKey, $equipement);
+					// Réponse illisible : null (valeurs non relevées, voir $readGroups)
+					$memoryResult = $this->formatMemory($memory_value, $archKey, $equipement);
+					[$memory_total, $memory_used, $memory_free, $memory_buffcache, $memory_available, $memory_used_percent, $memory_free_percent, $memory_available_percent, $memory, $memory_shared] = $memoryResult ?? array_fill(0, 10, null);
 	
 					// Swap (New)
-					[$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap_display] = $this->formatSwap($swap_value, $equipement);
+					$swapResult = $this->formatSwap($swap_value, $equipement);
+					[$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap_display] = $swapResult ?? array_fill(0, 6, null);
 	
 					// Réseau (New)
 					[$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos] = $this->formatNetwork($network_value, $network_ip_value, $equipement);
 	
 					// HDD (New)
-					[$hdd_total, $hdd_used, $hdd_free, $hdd_used_percent, $hdd_free_percent, $hdd] = $this->formatHDD($hdd_value, 'HDD', $equipement);
+					$hddResult = $this->formatHDD($hdd_value, 'HDD', $equipement);
+					[$hdd_total, $hdd_used, $hdd_free, $hdd_used_percent, $hdd_free_percent, $hdd] = $hddResult ?? array_fill(0, 6, null);
 					
 					// CPU (New)
 					[$cpu, $cpu_freq, $cpu_temp] = $this->formatCPU($cpu_nb, $cpu_freq, $cpu_temp, $ARMv, $equipement);
@@ -4281,6 +4302,10 @@ class Monitoring extends eqLogic {
 						'cpu_nb' => $cpu_nb,
 						'cpu_freq' => $cpu_freq,
 					];
+					// Mémoire partagée : publiée seulement quand la commande mémoire la donne (ni FreeBSD, ni noyau ancien)
+					if ($memory_shared !== null) {
+						$dataresult['memory_shared'] = $memory_shared;
+					}
 					
 					// Ajout des données des cartes réseau supplémentaires dans $dataresult
 					if (!empty($multi_if_values)) {
@@ -4332,10 +4357,10 @@ class Monitoring extends eqLogic {
 					$readGroups = [
 						'Uptime' => [(string) $uptime_value !== '', ['uptime', 'uptime_sec']],
 						'Load' => [(string) $load_avg_value !== '', ['load_avg', 'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn']],
-						'Memory' => [(string) $memory_value !== '', ['memory', 'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_available', 'memory_free_percent', 'memory_used_percent', 'memory_available_percent']],
-						'Swap' => [(string) $swap_value !== '', ['swap', 'swap_free_percent', 'swap_used_percent', 'swap_total', 'swap_used', 'swap_free']],
+						'Memory' => [$memoryResult !== null, ['memory', 'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_available', 'memory_free_percent', 'memory_used_percent', 'memory_available_percent']],
+						'Swap' => [$swapResult !== null, ['swap', 'swap_free_percent', 'swap_used_percent', 'swap_total', 'swap_used', 'swap_free']],
 						'Network' => [(string) $network_value !== '', ['network', 'network_infos', 'network_tx', 'network_rx', 'network_name', 'network_ip']],
-						'Disk' => [(string) $hdd_value !== '', ['hdd', 'hdd_total', 'hdd_used', 'hdd_free', 'hdd_used_percent', 'hdd_free_percent']],
+						'Disk' => [$hddResult !== null, ['hdd', 'hdd_total', 'hdd_used', 'hdd_free', 'hdd_used_percent', 'hdd_free_percent']],
 						'CPU count' => [$cpuNbRead, ['cpu_nb', 'cpu']],
 						'CPU frequency' => [$cpuFreqRead, ['cpu_freq']],
 						'CPU temperature' => [$cpuTempRead, ['cpu_temp']],
@@ -4353,7 +4378,7 @@ class Monitoring extends eqLogic {
 						foreach (self::SYNO_VOLUMES as $volume => [$configKey, , $formatName]) {
 							if ($this->getConfiguration($configKey) == '1') {
 								$prefix = 'syno_' . $volume;
-								$readGroups[$formatName] = [($synoHddValues[$volume] ?? '') !== '', [$prefix, $prefix . '_total', $prefix . '_used', $prefix . '_free', $prefix . '_used_percent', $prefix . '_free_percent']];
+								$readGroups[$formatName] = [$synoRead[$volume] ?? false, [$prefix, $prefix . '_total', $prefix . '_used', $prefix . '_free', $prefix . '_used_percent', $prefix . '_free_percent']];
 							}
 						}
 					}

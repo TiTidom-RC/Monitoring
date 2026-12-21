@@ -61,26 +61,33 @@ final class FormatTest extends MonitoringTestCase {
 
     public function testMemory(): void {
         $this->assertSame(
-            [7812.5, 1953.13, 976.56, 3906.25, 4882.81, 75.0, 12.5, 62.5, 'Total : 7.63 Go - Utilisée : 1.91 Go - Disponible : 4.77 Go'],
-            $this->monitoring->formatMemory('8000000 2000000 1000000 4000000 5000000', 'x86_64', 'Équipement')
+            [7812.5, 2929.69, 976.56, 3906.25, 4882.81, 37.5, 12.5, 62.5, 'Total : 7.63 Go - Utilisée : 2.86 Go - Disponible : 4.77 Go', 1464.84],
+            $this->monitoring->formatMemory('MemTotal: 8000000 MemFree: 1000000 MemAvailable: 5000000 Buffers: 100000 Cached: 3800000 SReclaimable: 100000 Shmem: 1500000', 'x86_64', 'Équipement')
         );
     }
 
     public function testFreeBsdMemoryIsGivenInBytes(): void {
         $this->assertSame(
-            [8.0, 2.0, 1.0, 4.0, 3.0, 75.0, 12.5, 37.5, 'Total : 8 Mo - Utilisée : 2 Mo - Disponible : 3 Mo'],
-            $this->monitoring->formatMemory('8388608 2097152 1048576 4194304 3145728', 'FreeBSD', 'Équipement')
+            [8.0, 5.0, 1.0, 4.0, 3.0, 62.5, 12.5, 37.5, 'Total : 8 Mo - Utilisée : 5 Mo - Disponible : 3 Mo', null],
+            $this->monitoring->formatMemory('8388608 5242880 1048576 4194304 3145728', 'FreeBSD', 'Équipement')
         );
     }
 
     public function testMemoryWithoutUsableAnswer(): void {
         $this->assertSame(
-            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 'Total : 0 Ko - Utilisée : 0 Ko - Disponible : 0 Ko'],
-            $this->monitoring->formatMemory('0 0 0 0 0', 'x86_64', 'Équipement')
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 'Total : 0 Ko - Utilisée : 0 Ko - Disponible : 0 Ko', null],
+            $this->monitoring->formatMemory('MemTotal: 0 MemFree: 0 Buffers: 0 Cached: 0', 'x86_64', 'Équipement')
         );
-        $empty = [0, 0, 0, 0, 0, 0.0, 0.0, 0.0, ''];
-        $this->assertSame($empty, $this->monitoring->formatMemory('1 2 3 4', 'x86_64', 'Équipement'));
-        $this->assertSame($empty, $this->monitoring->formatMemory('', 'x86_64', 'Équipement'));
+        // Réponse illisible : valeur non relevée (null), jamais des 0 ; la réponse est journalisée en debug, sauf si vide
+        $this->assertNull($this->monitoring->formatMemory('1 2 3 4', 'x86_64', 'Équipement'));
+        $this->assertNull($this->monitoring->formatMemory('1 2 3 4 5 6 7', 'x86_64', 'Équipement'));
+        $this->assertNull($this->monitoring->formatMemory('', 'x86_64', 'Équipement'));
+        $this->assertNull($this->monitoring->formatMemory('- - - - -', 'FreeBSD', 'Équipement'));
+        $this->assertNull($this->monitoring->formatMemory('1 2 3 4', 'FreeBSD', 'Équipement'));
+        $this->assertSame(
+            ['[Équipement][VALUES] Memory: unreadable answer (1 2 3 4)', '[Équipement][VALUES] Memory: unreadable answer (1 2 3 4 5 6 7)', '[Équipement][VALUES] Memory: unreadable answer (- - - - -)', '[Équipement][VALUES] Memory: unreadable answer (1 2 3 4)'],
+            $this->logMessagesContaining('unreadable answer', 'Monitoring', 'debug')
+        );
     }
 
     public function testSwap(): void {
@@ -92,7 +99,10 @@ final class FormatTest extends MonitoringTestCase {
             [0.0, 0.0, 0.0, 0.0, 0.0, 'Total : 0 Ko - Utilisé : 0 Ko - Libre : 0 Ko'],
             $this->monitoring->formatSwap('0 0 0', 'Équipement')
         );
-        $this->assertSame([0.0, 0.0, 0.0, 0.0, 0.0, ''], $this->monitoring->formatSwap('1 2', 'Équipement'));
+        // Machine sans swap : de vrais 0 ; réponse illisible : non relevée
+        $this->assertNull($this->monitoring->formatSwap('1 2', 'Équipement'));
+        $this->assertNull($this->monitoring->formatSwap('a b c', 'Équipement'));
+        $this->assertNull($this->monitoring->formatSwap('', 'Équipement'));
     }
 
     public function testDisk(): void {
@@ -104,8 +114,11 @@ final class FormatTest extends MonitoringTestCase {
             [0.0, 0.0, 0.0, 0.0, 0.0, 'Total : 0 Ko - Utilisé : 0 Ko - Libre : 0 Ko'],
             $this->monitoring->formatHDD('0 0 0 0%', 'HDD', 'Équipement')
         );
-        $this->assertSame([0.0, 0.0, 0.0, 0.0, 0.0, ''], $this->monitoring->formatHDD('1 2 3', 'HDD', 'Équipement'));
-        $this->assertSame([0.0, 0.0, 0.0, 0.0, 0.0, ''], $this->monitoring->formatHDD('', 'HDD', 'Équipement'));
+        // Réponse illisible (« - » : taille inconnue pour df), non relevée
+        $this->assertNull($this->monitoring->formatHDD('- - - -', 'HDD', 'Équipement'));
+        $this->assertNull($this->monitoring->formatHDD('1 2 3', 'HDD', 'Équipement'));
+        $this->assertNull($this->monitoring->formatHDD('', 'HDD', 'Équipement'));
+        $this->assertSame(['[Équipement][VALUES] HDD: unreadable answer (- - - -)', '[Équipement][VALUES] HDD: unreadable answer (1 2 3)'], $this->logMessagesContaining('unreadable answer', 'Monitoring', 'debug'));
     }
 
     public function testNetwork(): void {
