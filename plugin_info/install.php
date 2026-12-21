@@ -114,7 +114,8 @@ function Monitoring_update(): void {
     $hasRemote = false;
     /** @var Monitoring $Monitoring */
     foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
-        if ($Monitoring->getIsEnable() && $Monitoring->getConfiguration('localoudistant') == 'distant') {
+        // Équipement distant, même désactivé : gardé, il aura besoin de SSH Manager
+        if ($Monitoring->getConfiguration('localoudistant') == 'distant') {
             $hasRemote = true;
         }
 
@@ -190,7 +191,7 @@ function Monitoring_update(): void {
         }
     }
 
-    // Équipement distant actif sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis la
+    // Équipement distant sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis la
     // configuration du plugin, jamais automatiquement
     // Seul l'ancien message « SSH Manager 2.0 minimum est nécessaire » (identifiant sshManager) est retiré, puis remis
     // s'il manque encore

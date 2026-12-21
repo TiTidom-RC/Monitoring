@@ -219,27 +219,58 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * Canal de SSH Manager proposé dans la configuration du plugin : celui du dernier bouton « Installer », sinon celui
-	 * de Monitoring s'il est publié (Market stable ou beta, GitHub master ou beta).
-	 *
-	 * @return string|null null : à saisir (branche GitHub non publiée), ou source qui ne permet pas l'installation
+	 * Entrée du centre de mises à jour qui donne le compte et le jeton GitHub de SSH Manager : celle de SSH Manager s'il
+	 * est installé depuis GitHub, sinon celle de Monitoring s'il l'est.
 	 */
-	public static function sshManagerChannel(): ?string {
-		$update = update::byLogicalId(__CLASS__);
-		$source = is_object($update) ? (string) $update->getSource() : '';
-		if (!isset(self::SSHMANAGER_CHANNELS[$source])) {
-			return null;
+	private static function sshManagerGithubAccount(): ?update {
+		foreach (['sshmanager', __CLASS__] as $logicalId) {
+			$update = update::byLogicalId($logicalId);
+			if (is_object($update) && $update->getSource() === 'github' && (string) $update->getConfiguration('user') !== '') {
+				return $update;
+			}
 		}
-		$saved = (string) config::byKey('sshManagerChannel', __CLASS__, '');
-		if ($saved !== '' && self::invalidSshManagerChannel($source, $saved) === null) {
-			return $saved;
-		}
-		$channel = (string) $update->getConfiguration('version', 'stable');
-		return in_array($channel, self::SSHMANAGER_CHANNELS[$source], true) ? $channel : null;
+		return null;
 	}
 
 	/**
-	 * Canal de SSH Manager pour la source de Monitoring : canal du Market (stable, beta) ou nom de branche GitHub.
+	 * Sources proposées pour installer SSH Manager : le Market toujours, GitHub seulement si SSH Manager ou Monitoring en
+	 * vient déjà (leur compte et leur jeton sont repris ; sinon, ajout manuel de SSH Manager depuis Jeedom).
+	 *
+	 * @return list<string>
+	 */
+	public static function sshManagerSources(): array {
+		return self::sshManagerGithubAccount() !== null ? ['market', 'github'] : ['market'];
+	}
+
+	/**
+	 * Source et canal proposés dans la configuration du plugin : ceux de SSH Manager s'il est installé (toute branche
+	 * GitHub), sinon ceux de Monitoring s'ils sont publiés (Market stable ou beta, GitHub master ou beta) ; à défaut, le
+	 * canal stable du Market, ou une branche GitHub à saisir.
+	 *
+	 * @return array{source: string, channel: string}
+	 */
+	public static function sshManagerDefaults(): array {
+		$sources = self::sshManagerSources();
+		$entries = array_values(array_filter([update::byLogicalId('sshmanager'), update::byLogicalId(__CLASS__)], 'is_object'));
+		$source = 'market';
+		foreach ($entries as $entry) {
+			if (in_array($entry->getSource(), $sources, true)) {
+				$source = (string) $entry->getSource();
+				break;
+			}
+		}
+		foreach ($entries as $entry) {
+			$channel = (string) $entry->getConfiguration('version', 'stable');
+			$published = $entry->getLogicalId() === 'sshmanager' || in_array($channel, self::SSHMANAGER_CHANNELS[$source], true);
+			if ($entry->getSource() === $source && $published && self::invalidSshManagerChannel($source, $channel) === null) {
+				return ['source' => $source, 'channel' => $channel];
+			}
+		}
+		return ['source' => $source, 'channel' => $source === 'market' ? 'stable' : ''];
+	}
+
+	/**
+	 * Canal de SSH Manager pour une source : canal du Market (stable, beta) ou nom de branche GitHub.
 	 *
 	 * @return string|null motif du refus (journal, en anglais), null si le canal est valide
 	 */
@@ -250,42 +281,42 @@ class Monitoring extends eqLogic {
 		if ($source === 'github') {
 			return preg_match('#^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$#', $channel) === 1 ? null : sprintf('Invalid GitHub branch (%s)', $channel);
 		}
-		return sprintf('SSH Manager cannot be installed from the source of Monitoring (%s)', $source !== '' ? $source : 'none');
+		return sprintf('Unknown source (%s)', $source);
 	}
 
 	/**
 	 * Bouton de la configuration du plugin : installe SSH Manager, ou le met à jour s'il est antérieur à la 2.0, depuis la
-	 * source de Monitoring et le canal choisi, puis l'active (déjà en 2.0 : activé seulement). La requête attend la fin
-	 * de l'installation, comme l'installation d'un plugin depuis le Market du Core, et va jusqu'au bout même si la page
-	 * est quittée.
+	 * source et le canal choisis (voir sshManagerSources), puis l'active (déjà en 2.0 : activé seulement). La requête
+	 * attend la fin de l'installation, comme l'installation d'un plugin depuis le Market du Core, et va jusqu'au bout même
+	 * si la page est quittée.
 	 *
 	 * @return string résultat (interface, traduit)
 	 * @throws Exception refus ou échec (message traduit ; la raison est journalisée en anglais)
 	 */
-	public static function installSSHManager(string $channel): string {
+	public static function installSSHManager(string $source, string $channel): string {
+		$source = trim($source);
 		$channel = trim($channel);
 		$state = self::sshManagerState();
 		if ($state['version'] === null || version_compare($state['version'], self::SSHMANAGER_MIN_VERSION, '<')) {
-			$source = update::byLogicalId(__CLASS__);
-			$sourceType = is_object($source) ? (string) $source->getSource() : '';
-			$refusal = self::invalidSshManagerChannel($sourceType, $channel);
+			if (!in_array($source, self::sshManagerSources(), true)) {
+				log::add(__CLASS__, 'warning', sprintf('[SSHMANAGER] Source not available (%s): GitHub only when SSH Manager or Monitoring is installed from GitHub', $source));
+				throw new Exception(sprintf(__('Source indisponible : %s', __FILE__), $source));
+			}
+			$refusal = self::invalidSshManagerChannel($source, $channel);
 			if ($refusal !== null) {
 				log::add(__CLASS__, 'warning', '[SSHMANAGER] ' . $refusal);
-				throw new Exception(isset(self::SSHMANAGER_CHANNELS[$sourceType])
-					? sprintf(__('Canal ou branche invalide : %s', __FILE__), $channel)
-					: sprintf(__('SSH Manager ne peut pas être installé depuis la source de Monitoring (%s) : installez-le depuis le Market', __FILE__), $sourceType));
+				throw new Exception(sprintf(__('Canal ou branche invalide : %s', __FILE__), $channel));
 			}
-			self::downloadSSHManager($source, $sourceType, $channel, $state['version'] === null);
+			self::downloadSSHManager($source, $channel, $state['version'] === null);
 			$state = self::sshManagerState();
 			if ($state['version'] === null) {
 				log::add(__CLASS__, 'error', '[SSHMANAGER] SSH Manager not installed after the download (see the update log)');
 				throw new Exception(__("SSH Manager n'a pas pu être installé (voir le log update)", __FILE__));
 			}
 			if (version_compare($state['version'], self::SSHMANAGER_MIN_VERSION, '<')) {
-				log::add(__CLASS__, 'warning', sprintf('[SSHMANAGER] Channel %s (%s) provides SSH Manager %s, %s or later required', $channel, $sourceType, $state['version'], self::SSHMANAGER_MIN_VERSION));
+				log::add(__CLASS__, 'warning', sprintf('[SSHMANAGER] Channel %s (%s) provides SSH Manager %s, %s or later required', $channel, $source, $state['version'], self::SSHMANAGER_MIN_VERSION));
 				throw new Exception(sprintf(__('Le canal %s fournit SSH Manager %s : la version 2.0 minimum est nécessaire', __FILE__), $channel, $state['version']));
 			}
-			config::save('sshManagerChannel', $channel, __CLASS__);
 			log::add(__CLASS__, 'info', '[SSHMANAGER] SSH Manager ' . $state['version'] . ' installed');
 		}
 		if (!$state['enabled']) {
@@ -304,32 +335,34 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * Téléchargement de SSH Manager par le centre de mises à jour du Core (entrée « sshmanager » reprise ou créée, même
-	 * source que Monitoring ; GitHub : même compte et même jeton). Installation neuve en échec : entrée et fichiers
-	 * retirés, comme le fait le Market du Core.
+	 * Téléchargement de SSH Manager par le centre de mises à jour du Core (entrée « sshmanager » reprise ou créée ; GitHub :
+	 * compte et jeton de sshManagerGithubAccount). Installation neuve en échec : entrée et fichiers retirés, comme le fait
+	 * le Market du Core.
 	 *
 	 * @throws Exception mise à jour désactivée pour SSH Manager, ou échec (message traduit)
 	 */
-	private static function downloadSSHManager(?update $source, string $sourceType, string $channel, bool $absent): void {
+	private static function downloadSSHManager(string $source, string $channel, bool $absent): void {
 		$entry = update::byLogicalId('sshmanager');
 		if (is_object($entry) && $entry->getConfiguration('doNotUpdate') == 1) {
 			log::add(__CLASS__, 'warning', '[SSHMANAGER] Update and reinstallation of SSH Manager disabled in the update center');
 			throw new Exception(__('La mise à jour de SSH Manager est désactivée dans le centre de mises à jour', __FILE__));
 		}
+		// Lu avant toute modification de l'entrée de SSH Manager, qui peut être celle qui donne le compte
+		$account = $source === 'github' ? self::sshManagerGithubAccount() : null;
 		$new = !is_object($entry);
 		if ($new) {
 			$entry = new update();
 		}
 		$entry->setLogicalId('sshmanager');
 		$entry->setType('plugin');
-		$entry->setSource($sourceType);
+		$entry->setSource($source);
 		$entry->setConfiguration('version', $channel);
-		if ($sourceType === 'github' && $source !== null) {
-			$entry->setConfiguration('user', $source->getConfiguration('user'));
+		if ($account !== null) {
+			$entry->setConfiguration('user', $account->getConfiguration('user'));
 			$entry->setConfiguration('repository', 'SSH-Manager');
-			$entry->setConfiguration('token', $source->getConfiguration('token'));
+			$entry->setConfiguration('token', $account->getConfiguration('token'));
 		}
-		log::add(__CLASS__, 'info', sprintf('[SSHMANAGER] %s SSH Manager (source: %s, channel: %s)', $absent ? 'Installing' : 'Updating', $sourceType, $channel));
+		log::add(__CLASS__, 'info', sprintf('[SSHMANAGER] %s SSH Manager (source: %s, channel: %s)', $absent ? 'Installing' : 'Updating', $source, $channel));
 		ignore_user_abort(true);
 		set_time_limit(300);
 		try {

@@ -99,7 +99,7 @@ try {
 
     // Configuration du plugin : installer ou mettre à jour SSH Manager (canal ou branche choisi), puis l'activer
     if (init('action') == 'installSSHManager') {
-        $message = Monitoring::installSSHManager((string) init('channel'));
+        $message = Monitoring::installSSHManager((string) init('source'), (string) init('channel'));
         $state = Monitoring::sshManagerState();
         ajax::success(['message' => $message, 'source' => $state['source'], 'channel' => $state['channel']]);
     }
