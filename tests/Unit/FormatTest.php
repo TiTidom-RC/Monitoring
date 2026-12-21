@@ -37,6 +37,8 @@ final class FormatTest extends MonitoringTestCase {
         $this->assertSame(45.0, $this->monitoring->formatTemp('45000'));
         $this->assertSame(45.6, $this->monitoring->formatTemp('45.56'));
         $this->assertSame(200.0, $this->monitoring->formatTemp('200'));
+        $this->assertSame(-263.2, $this->monitoring->formatTemp('-263200'));
+        $this->assertSame(-5.0, $this->monitoring->formatTemp('-5'));
         $this->assertSame(0.0, $this->monitoring->formatTemp(''));
     }
 

@@ -2526,7 +2526,7 @@ class Monitoring extends eqLogic {
 			log::add('Monitoring','debug', '['. $equipement .']['. ($localoudistant == 'local' ? 'LOCAL' : 'SSH-EXEC') .'] Commande Température (Custom) :: ' . str_replace("\r\n", "\\r\\n", $cpu_temp_cmd));	
 			$cpu_temp = trim($cpu_temp_cmd) !== '' ? ($localoudistant == 'local' ? $this->execSRV($cpu_temp_cmd, 'CPUTemp-Custom', true, $cmd_delay) : $this->execSSH($hostId, $cpu_temp_cmd, 'CPUTemp-Custom', $cmd_delay)) : '';
 			$result['cpu_temp_id'] = 'KO';
-			if (!empty($cpu_temp)) {
+			if (!empty($cpu_temp) && $this->isPlausibleTemp($cpu_temp, $equipement, 'CPUTemp-Custom')) {
 				$result = ['cpu_temp' => $cpu_temp, 'cpu_temp_id' => 'Custom'];
 			}
 		} elseif (is_array($tempArray)) {
@@ -2540,13 +2540,27 @@ class Monitoring extends eqLogic {
 					$cpu_temp_cmd = '';
 				}
 				$cpu_temp = trim($cpu_temp_cmd) !== '' ? ($localoudistant == 'local' ? $this->execSRV($cpu_temp_cmd, 'CPUTemp-' . $id, true, $cmd_delay) : $this->execSSH($hostId, $cpu_temp_cmd, 'CPUTemp-' . $id, $cmd_delay)) : '';
-				if (!empty($cpu_temp)) {
+				if (!empty($cpu_temp) && $this->isPlausibleTemp($cpu_temp, $equipement, 'CPUTemp-' . $id)) {
 					$result = ['cpu_temp' => $cpu_temp, 'cpu_temp_id' => $id];
 					break;
 				}
 			}
 		}
 		return $result;
+	}
+
+	/**
+	 * Température relevée plausible, de -40 à 150 °C une fois convertie (formatTemp) : une lecture aberrante, comme
+	 * -263200 renvoyé par moments par la zone ACPI de certains BIOS, est écartée (journalisée en debug) et la source
+	 * suivante est essayée.
+	 */
+	private function isPlausibleTemp(string $value, string $equipement, string $source): bool {
+		$celsius = $this->formatTemp($value);
+		if ($celsius >= -40 && $celsius <= 150) {
+			return true;
+		}
+		log::add('Monitoring', 'debug', '[' . $equipement . '][CPUTemp] ' . $source . ' : valeur écartée (' . $value . ', hors de -40 à 150 °C)');
+		return false;
 	}
 	
 	/**
@@ -3783,7 +3797,8 @@ class Monitoring extends eqLogic {
 
 	public function formatTemp(string $temp): float {
 		$tempNum = (float) $temp;
-		if ($tempNum > 200) {
+		// Millidegrés (/sys) : au-delà de 200 en valeur absolue, négatifs compris
+		if (abs($tempNum) > 200) {
 			$tempNum = $tempNum / 1000;
 		}
 		return round($tempNum, 1, PHP_ROUND_HALF_UP);
