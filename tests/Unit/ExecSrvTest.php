@@ -36,6 +36,8 @@ final class ExecSrvTest extends MonitoringTestCase {
         $this->assertSame('5', $jeedom->execSRV('X=5; echo $X', 'Test'));
         $this->assertSame('oui', $jeedom->execSRV('if true; then echo oui; fi', 'Test'));
         $this->assertSame("l'apostrophe", $jeedom->execSRV("echo \"l'apostrophe\"", 'Test'));
+        // Commande journalisée telle qu'elle est écrite, comme à distance (sans le « timeout … sh -c » qui l'enveloppe)
+        $this->assertSame('[Jeedom][LOCAL-EXEC] Test :: echo "l\'apostrophe"', $this->logMessagesContaining('apostrophe"', 'Monitoring', 'debug')[0]);
     }
 
     public function testTimeoutStopsTheWholeCommand(): void {

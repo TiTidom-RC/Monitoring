@@ -127,7 +127,7 @@ final class SettingsTest extends MonitoringTestCase {
         $this->assertSame('ok', $probe->execSRV('echo ok', 'Test'));
         $this->assertSame('ok', $probe->execSRV('echo ok', 'Test'));
 
-        $this->assertSame(["[Jeedom][LOCAL-EXEC] Test :: timeout -k 5 30 sh -c 'echo ok'", "[Jeedom][LOCAL-EXEC] Test :: timeout -k 5 30 sh -c 'echo ok'"], $this->logMessagesContaining(':: timeout', 'Monitoring'));
+        $this->assertSame(30, (new \ReflectionMethod($probe, 'localTimeout'))->invoke($probe));
         $this->assertSame(
             ['[Jeedom][LOCAL-EXEC] Timeout SRV invalide (abc) : un nombre entier de secondes, 0 ou plus, est attendu : 30 s utilisées'],
             $this->logMessages('Monitoring', 'warning')

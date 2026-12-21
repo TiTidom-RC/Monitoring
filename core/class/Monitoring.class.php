@@ -3435,7 +3435,7 @@ class Monitoring extends eqLogic {
 			$errorOutput = trim((string) stream_get_contents($errorFile));
 			fclose($errorFile);
 
-			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $shellCmd)));
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd)));
 			if ($timeout > 0 && ($returnCode === 124 || $returnCode === 137)) {
 				log::add('Monitoring', 'warning', $prefix . ' :: délai de ' . $timeout . ' s dépassé, commande arrêtée');
 			} else {
@@ -3457,7 +3457,7 @@ class Monitoring extends eqLogic {
 			}
 		} catch (\Throwable $e) {
 			$result = '';
-			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $shellCmd)));
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd)));
 			log::add('Monitoring', 'error', $prefix . ' Exception :: ' . self::maskSecrets($e->getMessage()));
 		}
 		return $result;
