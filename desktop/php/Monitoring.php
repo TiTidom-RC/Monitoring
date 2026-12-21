@@ -6,6 +6,8 @@ if (!isConnect('admin')) {
 $plugin = plugin::byId('Monitoring');
 sendVarToJS('eqType', $plugin->getId());
 $eqLogics = eqLogic::byType($plugin->getId());
+// SSH Manager 2.0 manquant : pas de choix d'hôte (équipements distants), encart vers la configuration du plugin
+$sshManagerMissing = Monitoring::sshManagerMissing();
 
 ?>
 
@@ -204,6 +206,19 @@ $eqLogics = eqLogic::byType($plugin->getId());
                                     </div>
                                 </div>
                                 <div class="distant" style="display:none;">
+                                    <?php if ($sshManagerMissing !== null) { ?>
+                                    <!-- Liste des hôtes absente : à la sauvegarde de l'équipement, l'hôte déjà enregistré n'est pas envoyé, donc pas effacé -->
+                                    <div class="form-group">
+                                        <label class="col-sm-4 control-label">{{SSH Manager}}</label>
+                                        <div class="col-sm-6">
+                                            <div class="alert alert-warning" style="margin-bottom:0;">
+                                                <i class="fas fa-exclamation-triangle"></i> {{SSH Manager 2.0 minimum est nécessaire pour un équipement distant (à installer, mettre à jour ou activer).}}
+                                                <!-- Bouton standard de Jeedom : configuration du plugin dans sa fenêtre (core/js/plugin.template.js) -->
+                                                <a class="btn btn-warning btn-xs eqLogicAction" data-action="gotoPluginConf" style="margin-left:5px;"><i class="fas fa-wrench"></i> {{Configuration}}</a>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <?php } else { ?>
                                     <div class="form-group">
                                         <label class="col-sm-4 control-label help" data-help="{{Choisir un hôte dans la liste ou créez en un nouveau}}">{{Hôte SSH}}</label>
                                         <div class="col-sm-3">
@@ -221,6 +236,7 @@ $eqLogics = eqLogic::byType($plugin->getId());
                                             </div>
                                         </div>
                                     </div>
+                                    <?php } ?>
                                 </div>
                             </fieldset>
                         </form>
@@ -408,11 +424,10 @@ $eqLogics = eqLogic::byType($plugin->getId());
 </div><!-- /.row row-overflow -->
 
 <!-- Inclusion du fichier javascript du plugin SSHManager (Helper) -->
-<?php 
-    if (class_exists('sshmanager')) {
-        include_file('desktop', 'sshmanager.helper', 'js', 'sshmanager'); 
-    } else {
-        log::add('Monitoring', 'error', '[PLUGIN] Cannot load sshmanager.helper.js (check dependencies)');
+<?php
+    // Sans SSH Manager 2.0, l'encart du bloc « distant » remplace la liste des hôtes : rien à charger
+    if ($sshManagerMissing === null) {
+        include_file('desktop', 'sshmanager.helper', 'js', 'sshmanager');
     }
 ?>
 <!-- Inclusion du fichier javascript du plugin (dossier, nom_du_fichier, extension_du_fichier, id_du_plugin) -->

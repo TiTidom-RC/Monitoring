@@ -111,8 +111,13 @@ function Monitoring_update(): void {
         config::save('configPullLocal', '0', 'Monitoring');
     }
 
+    $hasRemote = false;
     /** @var Monitoring $Monitoring */
     foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
+        if ($Monitoring->getIsEnable() && $Monitoring->getConfiguration('localoudistant') == 'distant') {
+            $hasRemote = true;
+        }
+
         // Délai ou nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde : retiré (sinon la
         // sauvegarde serait refusée)
         if ($Monitoring->removeInvalidSettings()) {
@@ -185,6 +190,19 @@ function Monitoring_update(): void {
         }
     }
 
+    // Équipement distant actif sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis la
+    // configuration du plugin, jamais automatiquement
+    $sshManagerMissing = Monitoring::sshManagerMissing();
+    if ($hasRemote && $sshManagerMissing !== null) {
+        log::add('Monitoring', 'warning', '[UPDATE] Remote equipment found: ' . $sshManagerMissing . ' (install it from the plugin configuration)');
+        message::add(
+            'Monitoring',
+            __('SSH Manager 2.0 minimum est nécessaire pour les équipements distants : installez-le, mettez-le à jour ou activez-le depuis la configuration du plugin Monitoring', __FILE__),
+            '<a href="/index.php?v=d&p=plugin&id=Monitoring">' . __('Configuration', __FILE__) . '</a>',
+            'sshManager'
+        );
+    }
+
     /* Ménage dans les répertoires du plugin */
     $pluginDir = dirname(__DIR__);
     try {
@@ -201,6 +219,8 @@ function Monitoring_update(): void {
             $pluginDir . '/composer.json',
             $pluginDir . '/composer.lock',
             $pluginDir . '/core/php/.htaccess',
+            // Installation de SSH Manager par les dépendances, remplacée par le bouton de la configuration du plugin
+            $pluginDir . '/core/php/Monitoringcli.php',
         ];
 
         $cleanupRemoved = 0;

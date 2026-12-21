@@ -11,7 +11,7 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 - Logique principale : `core/class/Monitoring.class.php` (`Monitoring` étend `eqLogic`, `MonitoringCmd` étend `cmd`).
 - Actions AJAX : `core/ajax/Monitoring.ajax.php`. Interface : `desktop/php/Monitoring.php`, `desktop/js/Monitoring.js`, modale santé `desktop/modal/health.monitoring.php`.
 - Widgets : `core/template/{dashboard,mobile}/` (un template par type : générique, Synology, AsusWRT).
-- Connexions SSH : déléguées au plugin **SSH Manager** (`sshmanager`, repo voisin `../SSH-Manager`), dont l'état conditionne `dependancy_info()`. Installation des dépendances via `core/php/Monitoringcli.php`.
+- Connexions SSH : déléguées au plugin **SSH Manager** (`sshmanager`, repo voisin `../SSH-Manager`), nécessaire aux équipements distants seulement. Monitoring n'a pas de dépendances : SSH Manager n'est jamais installé automatiquement, mais par le bouton de la configuration du plugin (`installSSHManager()`).
 
 ## Règles fondamentales
 
@@ -43,6 +43,7 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
   ```
 
   PHP 8.4 ne signale pas une syntaxe 8.3+ incompatible avec 8.2 : ce contrôle-là relève de la règle ci-dessus et de la CI.
+- **Propriétés des classes du plugin qui étendent `eqLogic` ou `cmd`** : leur nom commence toujours par `_`, statiques comprises. Le Core (`DB::getFields`) prend toute autre propriété pour une colonne de la table `eqLogic` ou `cmd`, et la sauvegarde d'un équipement ou d'une commande échoue (« Unknown column … »). Les variables locales et les constantes ne sont pas concernées.
 
 ## Tests
 
@@ -60,7 +61,7 @@ Le plugin est international : seule l'interface est traduite ; le journal est en
 | Texte | Langue |
 | --- | --- |
 | **Interface** : pages et fenêtres (`{{…}}`), noms des commandes créées (`postSave()`), textes affichés par le widget, refus d'une sauvegarde (`preSave()`), erreur d'une commande lancée depuis le dashboard ou un scénario (`MonitoringCmd::execute()`), centre de messages (`message::add`) | traduit : texte source en français, `__('…', __FILE__)` |
-| **Journal** (`log::add`), tous niveaux, `install.php` et `Monitoringcli.php` compris, et message d'une exception qui ne va qu'au journal | anglais, jamais traduit |
+| **Journal** (`log::add`), tous niveaux, `install.php` compris, et message d'une exception qui ne va qu'au journal | anglais, jamais traduit |
 | **Textes externes** : système, SSH Manager, Core, sortie de la commande | jamais traduits ni reformulés, cités tels quels |
 
 Une même information a donc deux textes, un par lecteur : `invalidTimeout()` donne le motif en anglais pour le journal, `preSave()` affiche sa propre phrase traduite. Chaque phrase traduite est écrite en clair dans un `__('…')` : l'outil de traduction ne relève que les textes littéraux.

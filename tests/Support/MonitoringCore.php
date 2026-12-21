@@ -6,18 +6,28 @@
  */
 
 /**
- * plugin : seulement byId et isActive, pour la présence de SSH Manager (Monitoring::sshManagerMissing). SSH Manager
- * est toujours installé et activé dans les tests.
+ * plugin : byId, isActive et setIsEnable, pour SSH Manager (Monitoring::sshManagerMissing, installSSHManager). Par
+ * défaut, SSH Manager est installé et activé ; les tests de l'installation changent cet état (reset entre deux tests).
  */
 class plugin {
+    /** @var array<string, bool> plugins installés, et leur activation */
+    public static array $installed = ['sshmanager' => true];
+    /** Exception levée par setIsEnable(1) (activation refusée, comme une Debian trop ancienne) */
+    public static ?\Throwable $enableFailure = null;
+
     public function __construct(private string $id) {
+    }
+
+    public static function reset(): void {
+        self::$installed = ['sshmanager' => true];
+        self::$enableFailure = null;
     }
 
     /**
      * plugin::byId : lève une exception si le plugin n'est pas installé.
      */
     public static function byId($_id) {
-        if ($_id !== 'sshmanager') {
+        if (!array_key_exists($_id, self::$installed)) {
             throw new Exception('Plugin introuvable : ' . $_id);
         }
         return new plugin($_id);
@@ -28,6 +38,16 @@ class plugin {
     }
 
     public function isActive() {
-        return true;
+        return self::$installed[$this->id] ?? false;
+    }
+
+    /**
+     * plugin::setIsEnable : active ou désactive le plugin (refus : exception).
+     */
+    public function setIsEnable($_state, $_force = false, $_foreground = false) {
+        if ($_state == 1 && self::$enableFailure !== null) {
+            throw self::$enableFailure;
+        }
+        self::$installed[$this->id] = $_state == 1;
     }
 }

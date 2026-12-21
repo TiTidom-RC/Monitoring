@@ -12,6 +12,7 @@ abstract class MonitoringTestCase extends SshManagerTestCase {
     protected function setUp(): void {
         parent::setUp();
         MonitoringProbe::reset();
+        \plugin::reset();
     }
 
     /**

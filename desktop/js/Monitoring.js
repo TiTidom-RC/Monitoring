@@ -373,12 +373,10 @@ function printEqLogic(_eqLogic) {
     }
   }
   
-  // Build SSH host select
-  const buildPromise = buildSelectHost(_eqLogic.configuration.SSHHostId)
-  
-  // Toggle add/edit button based on SSH host selection
+  // Liste des hôtes : seulement avec SSH Manager 2.0 (sinon, ni liste ni script de SSH Manager, un encart à la place)
   const sshHostSelect = document.querySelector('.sshmanagerHelper[data-helper="list"]')
-  if (sshHostSelect) {
+  if (sshHostSelect && typeof window.buildSelectHost === 'function') {
+    const buildPromise = window.buildSelectHost(_eqLogic.configuration.SSHHostId)
     // Remove existing listener to avoid duplicates
     sshHostSelect.removeEventListener('change', toggleSSHButtons)
     // Attach listener

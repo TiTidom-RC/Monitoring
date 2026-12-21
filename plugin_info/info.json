@@ -15,7 +15,7 @@
 	"author": "TiTidom",
 	"require": "4.6.2",
 	"requireOsVersion": "12",
-	"hasDependency": true,
+	"hasDependency": false,
 	"category": "monitoring",
 	"language": [
 		"de_DE",

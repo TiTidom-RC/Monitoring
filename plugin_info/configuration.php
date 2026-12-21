@@ -41,6 +41,34 @@ $_branchLabel = function (string $branch): string {
 $_labelBranchMon = $_branchLabel($_branchMonitoring);
 $_labelBranchSSHM = $_branchLabel($_branchSSHManager);
 
+// SSH Manager (équipements distants seulement) : état, et ce que propose le bouton d'installation
+$_sshmState = Monitoring::sshManagerState();
+$_sshmChannel = Monitoring::sshManagerChannel();
+$_monUpdate = update::byLogicalId('Monitoring');
+$_monSource = is_object($_monUpdate) ? (string) $_monUpdate->getSource() : '';
+$_sourceName = fn (?string $source): string => match ($source) {
+    'market' => 'Market',
+    'github' => 'GitHub',
+    null, '' => 'N/A',
+    default => $source,
+};
+$_sshmTooOld = $_sshmState['version'] !== null && version_compare($_sshmState['version'], '2.0', '<');
+if ($_sshmState['version'] === null) {
+    $_sshmStatus = '<span class="label label-danger">{{Non installé}}</span>';
+    $_sshmButton = __('Installer SSH Manager', __FILE__);
+} elseif ($_sshmTooOld) {
+    $_sshmStatus = '<span class="label label-warning">' . sprintf(__('Version %s : 2.0 minimum nécessaire', __FILE__), htmlspecialchars($_sshmState['version'])) . '</span>';
+    $_sshmButton = __('Mettre à jour SSH Manager', __FILE__);
+} elseif (!$_sshmState['enabled']) {
+    $_sshmStatus = '<span class="label label-warning">{{Désactivé}}</span>';
+    $_sshmButton = __('Activer SSH Manager', __FILE__);
+} else {
+    $_sshmStatus = '<span class="label label-success">{{OK}}</span>';
+    $_sshmButton = null;
+}
+// Canal à choisir seulement pour télécharger (absent ou trop ancien) ; déjà en 2.0 et désactivé : activation seule
+$_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
+
 ?>
 
 <form class="form-horizontal">
@@ -69,6 +97,50 @@ $_labelBranchSSHM = $_branchLabel($_branchSSHManager);
                     <?php echo $_labelBranchSSHM ?>
                 </div>
             </div>
+            <div class="form-group">
+                <label class="col-md-3 control-label">{{État de SSH Manager}}
+                    <sup><i class="fas fa-question-circle tooltips" title="{{SSH Manager 2.0 minimum est nécessaire pour les équipements distants seulement}}"></i></sup>
+                </label>
+                <div class="col-md-6">
+                    <?php echo $_sshmStatus ?>
+                    <?php if ($_sshmState['source'] !== null) { ?>
+                        <span style="margin-left:10px;"><?php echo sprintf(__('Installé depuis : %s (%s)', __FILE__), htmlspecialchars($_sourceName($_sshmState['source'])), htmlspecialchars((string) $_sshmState['channel'])) ?></span>
+                    <?php } ?>
+                </div>
+            </div>
+            <?php if ($_sshmButton !== null) { ?>
+            <div class="form-group">
+                <label class="col-md-3 control-label">{{Installer SSH Manager depuis}}
+                    <sup><i class="fas fa-question-circle tooltips" title="{{Même source que Monitoring. Market : canal stable ou beta ; GitHub : nom de la branche}}"></i></sup>
+                </label>
+                <?php if (!$_sshmNeedsChannel) { ?>
+                    <div class="col-md-3">
+                        <button type="button" class="btn btn-success btn-sm" id="btn_installSSHM"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></button>
+                    </div>
+                <?php } elseif ($_monSource === 'market' || $_monSource === 'github') { ?>
+                    <div class="col-md-1">
+                        <?php echo $_sourceName($_monSource) ?>
+                    </div>
+                    <div class="col-md-2">
+                        <?php if ($_monSource === 'market') { ?>
+                            <select class="form-control" id="in_sshmChannel">
+                                <option value="stable" <?php echo $_sshmChannel === 'stable' ? 'selected' : '' ?>>stable</option>
+                                <option value="beta" <?php echo $_sshmChannel === 'beta' ? 'selected' : '' ?>>beta</option>
+                            </select>
+                        <?php } else { ?>
+                            <input class="form-control" id="in_sshmChannel" value="<?php echo htmlspecialchars((string) $_sshmChannel) ?>" placeholder="{{Branche (master, beta…)}}" />
+                        <?php } ?>
+                    </div>
+                    <div class="col-md-3">
+                        <button type="button" class="btn btn-success btn-sm" id="btn_installSSHM"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></button>
+                    </div>
+                <?php } else { ?>
+                    <div class="col-md-6">
+                        <?php echo sprintf(__('Installation impossible depuis la source de Monitoring (%s) : installez SSH Manager depuis le Market', __FILE__), htmlspecialchars($_sourceName($_monSource))) ?>
+                    </div>
+                <?php } ?>
+            </div>
+            <?php } ?>
             <div class="form-group">
                 <label class="col-md-3 control-label">{{Désactiver les messages de MàJ}}
                     <sup><i class="fas fa-question-circle tooltips" title="{{Cocher cette case désactivera les messages de mise à jour du plugin dans le centre de message}}"></i></sup>
@@ -130,3 +202,51 @@ $_labelBranchSSHM = $_branchLabel($_branchSSHManager);
         </div>
     </fieldset>
 </form>
+
+<script>
+(function () {
+    'use strict'
+    const button = document.getElementById('btn_installSSHM')
+    if (!button) {
+        return
+    }
+    const channel = document.getElementById('in_sshmChannel')
+    const label = button.innerHTML
+    // Branche GitHub à saisir : bouton inactif tant que le champ est vide
+    const refreshButton = () => { button.disabled = channel !== null && channel.value.trim() === '' }
+    channel?.addEventListener('input', refreshButton)
+    refreshButton()
+
+    // fetch() volontaire : domUtils.ajax relance la requête sur une erreur HTTP (installation lancée plusieurs fois)
+    // et n'appelle pas error (bouton bloqué)
+    button.addEventListener('click', () => {
+        button.disabled = true
+        button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> {{Installation en cours...}}'
+        const done = (message, level) => {
+            button.innerHTML = label
+            refreshButton()
+            jeedomUtils.showAlert({ message: message, level: level })
+        }
+        fetch('plugins/Monitoring/core/ajax/Monitoring.ajax.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ action: 'installSSHManager', channel: channel ? channel.value.trim() : '' })
+        })
+        .then((response) => {
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status)
+            }
+            return response.json()
+        })
+        .then((data) => {
+            if (data.state !== 'ok') {
+                done(data.result || '{{Erreur inconnue}}', 'danger')
+                return
+            }
+            done(data.result, 'success')
+            jeedomUtils.reloadPagePrompt('{{SSH Manager est installé}}')
+        })
+        .catch((error) => done('{{Installation de SSH Manager}} : ' + (error.message || '{{Erreur réseau}}'), 'danger'))
+    })
+})()
+</script>
