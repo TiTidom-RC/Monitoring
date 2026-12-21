@@ -1036,6 +1036,11 @@ class Monitoring extends eqLogic {
 	 * suivante est essayée.
 	 */
 	private function isPlausibleTemp(string $value, string $equipement, string $source): bool {
+		// Une valeur qui ne commence pas par un nombre (« N/A ») n'est pas lue comme 0 °C ; « +45.0°C » ou « 45,5 » restent lus
+		if (preg_match('/^\s*[+-]?[0-9]/', $value) !== 1) {
+			log::add('Monitoring', 'debug', '[' . $equipement . '][CPUTemp] ' . $source . ': value discarded (' . self::maskSecrets(trim($value)) . ', not a number)');
+			return false;
+		}
 		$celsius = $this->formatTemp($value);
 		if ($celsius >= -40 && $celsius <= 150) {
 			return true;
@@ -2021,23 +2026,16 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * @return array{float, float, string, string, string, string} TX et RX en Mo, carte, IP, texte des volumes, texte de la carte
+	 * Trafic relevé : « carte RX TX » en octets ; adresse IP à part (« N/A » si la carte n'en a pas).
+	 *
+	 * @return array{float, float, string, string, string, string}|null TX et RX en Mo, carte, IP, texte des volumes, texte de la carte ; null si la réponse est illisible (valeur non relevée)
 	 */
-	public function formatNetwork(string $_network_txrx, string $_network_ip, string $_equipement): array {
-		// Network TX, Network RX, Network Name, Network Ip, Text
+	public function formatNetwork(string $_network_txrx, string $_network_ip, string $_equipement): ?array {
+		$network_data = explode(' ', trim($_network_txrx));
+		if (count($network_data) != 3 || !self::allDigits([$network_data[1], $network_data[2]])) {
+			return self::unreadable($_equipement, 'Network', $_network_txrx);
+		}
 		$network_ip = !empty($_network_ip) ? $_network_ip : 'N/A';
-
-		// Init result
-		$result = [0.00, 0.00, '', $network_ip, '', ''];
-
-		if (empty($_network_txrx)) {
-			return $result;
-		}
-
-		$network_data = explode(' ', $_network_txrx);
-		if (count($network_data) != 3) {
-			return $result;
-		}
 
 		// TX, RX, Name, Network Text, NetworkInfos Text
 		$network_tx = (int) $network_data[2];
@@ -2053,8 +2051,7 @@ class Monitoring extends eqLogic {
 
 		log::add('Monitoring', 'debug', '['. $_equipement .'][NETWORK] Interface / IP (TX - RX) :: ' . $network_name . ' / IP: ' . $network_ip . ' (' . $network .')');
 		
-		$result = [$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos];
-		return $result;
+		return [$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos];
 	}
 
 	/**
@@ -2164,16 +2161,14 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * @return array{float, float, float, string} charge sur 1, 5 et 15 minutes, texte
+	 * Charge relevée : « 1min 5min 15min [autres champs] » (/proc/loadavg, sysctl vm.loadavg).
+	 *
+	 * @return array{float, float, float, string}|null charge sur 1, 5 et 15 minutes, texte ; null si la réponse est illisible (valeur non relevée)
 	 */
-	public function formatLoadAvg(string $load): array {
-		$result = [0.0, 0.0, 0.0, ''];
-		if (empty($load)) {
-			return $result;
-		}
-		$load_data = explode(' ', $load);
-		if (count($load_data) < 3) {
-			return $result;
+	public function formatLoadAvg(string $load, string $equipement = ''): ?array {
+		$load_data = explode(' ', trim($load));
+		if (count($load_data) < 3 || !is_numeric($load_data[0]) || !is_numeric($load_data[1]) || !is_numeric($load_data[2])) {
+			return self::unreadable($equipement, 'Load', $load);
 		}
 		// Load 1, 5, 15
 		$load_1 = (float) $load_data[0];
@@ -2182,8 +2177,7 @@ class Monitoring extends eqLogic {
 
 		$load_txt =  '1 min : ' . $load_1 . ' - 5 min : ' . $load_5 . ' - 15 min : ' . $load_15;
 
-		$result = [$load_1, $load_5, $load_15, $load_txt];
-		return $result;
+		return [$load_1, $load_5, $load_15, $load_txt];
 	}
 
 	/**
@@ -2291,9 +2285,14 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * @return array{string, float} texte, durée en secondes
+	 * Uptime relevé : secondes depuis le démarrage, ou date du démarrage (« unix », FreeBSD).
+	 *
+	 * @return array{string, float}|null texte, durée en secondes ; null si la réponse est illisible (valeur non relevée)
 	 */
-	public function formatUptime(string $uptime, string $type = 'uptime'): array {
+	public function formatUptime(string $uptime, string $type = 'uptime', string $equipement = ''): ?array {
+		if (!is_numeric(trim($uptime))) {
+			return self::unreadable($equipement, 'Uptime', $uptime);
+		}
 		if ($type == 'unix') {
 			$uptimeNum = round(microtime(true) - (float) $uptime, 3);
 		} else {
@@ -2649,14 +2648,12 @@ class Monitoring extends eqLogic {
 					$cpuTempRead = (string) $cpu_temp !== '';
 
 					// Uptime (New)
-					if ($archKey == 'FreeBSD') {
-						[$uptime, $uptime_sec] = $this->formatUptime($uptime_value, 'unix');
-					} else {
-						[$uptime, $uptime_sec] = $this->formatUptime($uptime_value);
-					}
+					$uptimeResult = $this->formatUptime((string) $uptime_value, $archKey == 'FreeBSD' ? 'unix' : 'uptime', $equipement);
+					[$uptime, $uptime_sec] = $uptimeResult ?? array_fill(0, 2, null);
 	
 					// LoadAverage (New)
-					[$load_avg_1mn, $load_avg_5mn, $load_avg_15mn, $load_avg] = $this->formatLoadAvg($load_avg_value);
+					$loadResult = $this->formatLoadAvg((string) $load_avg_value, $equipement);
+					[$load_avg_1mn, $load_avg_5mn, $load_avg_15mn, $load_avg] = $loadResult ?? array_fill(0, 4, null);
 	
 					// Memory (New)
 					// Réponse illisible : null (valeurs non relevées, voir $readGroups)
@@ -2668,7 +2665,8 @@ class Monitoring extends eqLogic {
 					[$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap_display] = $swapResult ?? array_fill(0, 6, null);
 	
 					// Réseau (New)
-					[$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos] = $this->formatNetwork($network_value, $network_ip_value, $equipement);
+					$networkResult = $this->formatNetwork((string) $network_value, (string) $network_ip_value, $equipement);
+					[$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos] = $networkResult ?? array_fill(0, 6, null);
 	
 					// HDD (New)
 					$hddResult = $this->formatHDD($hdd_value, 'HDD', $equipement);
@@ -2727,9 +2725,13 @@ class Monitoring extends eqLogic {
 					}
 					
 					// Ajout des données des cartes réseau supplémentaires dans $dataresult
+					/** @var array<string, bool> carte supplémentaire relevée (réponse lisible), par carte */
+					$multiIfRead = [];
 					if (!empty($multi_if_values)) {
 						foreach ($multi_if_values as $if_safe => $if_data) {
-							[$if_tx, $if_rx, $if_name, $if_ip, $if_network, $if_infos] = $this->formatNetwork($if_data['network_value'], $if_data['network_ip_value'], $equipement);
+							$ifResult = $this->formatNetwork((string) $if_data['network_value'], (string) $if_data['network_ip_value'], $equipement);
+							$multiIfRead[$if_safe] = $ifResult !== null;
+							[$if_tx, $if_rx, $if_name, $if_ip, $if_network, $if_infos] = $ifResult ?? array_fill(0, 6, null);
 							$dataresult['network_tx_' . $if_safe] = $if_tx;
 							$dataresult['network_rx_' . $if_safe] = $if_rx;
 							$dataresult['network_name_' . $if_safe] = $if_name;
@@ -2774,11 +2776,11 @@ class Monitoring extends eqLogic {
 					// Valeurs non relevées (commande en échec, délai dépassé, aucune source) : non publiées, la dernière valeur
 					// reste (publishOnlyRead)
 					$readGroups = [
-						'Uptime' => [(string) $uptime_value !== '', ['uptime', 'uptime_sec']],
-						'Load' => [(string) $load_avg_value !== '', ['load_avg', 'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn']],
+						'Uptime' => [$uptimeResult !== null, ['uptime', 'uptime_sec']],
+						'Load' => [$loadResult !== null, ['load_avg', 'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn']],
 						'Memory' => [$memoryResult !== null, ['memory', 'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_available', 'memory_free_percent', 'memory_used_percent', 'memory_available_percent']],
 						'Swap' => [$swapResult !== null, ['swap', 'swap_free_percent', 'swap_used_percent', 'swap_total', 'swap_used', 'swap_free']],
-						'Network' => [(string) $network_value !== '', ['network', 'network_infos', 'network_tx', 'network_rx', 'network_name', 'network_ip']],
+						'Network' => [$networkResult !== null, ['network', 'network_infos', 'network_tx', 'network_rx', 'network_name', 'network_ip']],
 						'Disk' => [$hddResult !== null, ['hdd', 'hdd_total', 'hdd_used', 'hdd_free', 'hdd_used_percent', 'hdd_free_percent']],
 						'CPU count' => [$cpuNbRead, ['cpu_nb', 'cpu']],
 						'CPU frequency' => [$cpuFreqRead, ['cpu_freq']],
@@ -2791,7 +2793,7 @@ class Monitoring extends eqLogic {
 						$readGroups[ucfirst($persoKey)] = [$persoValue !== '', [$persoKey]];
 					}
 					foreach ($multi_if_values as $if_safe => $if_data) {
-						$readGroups['Network ' . $cartesreseau_multi[$if_safe]] = [(string) $if_data['network_value'] !== '', ['network_' . $if_safe, 'network_infos_' . $if_safe, 'network_tx_' . $if_safe, 'network_rx_' . $if_safe, 'network_name_' . $if_safe, 'network_ip_' . $if_safe]];
+						$readGroups['Network ' . $cartesreseau_multi[$if_safe]] = [$multiIfRead[$if_safe] ?? false, ['network_' . $if_safe, 'network_infos_' . $if_safe, 'network_tx_' . $if_safe, 'network_rx_' . $if_safe, 'network_name_' . $if_safe, 'network_ip_' . $if_safe]];
 					}
 					if ($isSynology) {
 						foreach (self::SYNO_VOLUMES as $volume => [$configKey, , $formatName]) {

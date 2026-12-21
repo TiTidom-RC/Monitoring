@@ -49,14 +49,21 @@ final class FormatTest extends MonitoringTestCase {
         $this->assertSame(['2h', 7200.0], $this->monitoring->formatUptime('7200'));
         $this->assertSame(['1 jour, 1min', 86460.0], $this->monitoring->formatUptime('86460'));
         $this->assertSame(['', 0.0], $this->monitoring->formatUptime('0'));
+        // Réponse illisible : non relevée (null)
+        $this->assertNull($this->monitoring->formatUptime('abc', 'uptime', 'Équipement'));
+        $this->assertNull($this->monitoring->formatUptime('', 'uptime', 'Équipement'));
+        $this->assertSame(['[Équipement][VALUES] Uptime: unreadable answer (abc)'], $this->logMessagesContaining('unreadable answer', 'Monitoring', 'debug'));
     }
 
     public function testLoadAverage(): void {
         $expected = [0.15, 0.1, 0.05, '1 min : 0.15 - 5 min : 0.1 - 15 min : 0.05'];
         $this->assertSame($expected, $this->monitoring->formatLoadAvg('0.15 0.10 0.05'));
         $this->assertSame($expected, $this->monitoring->formatLoadAvg('0.15 0.10 0.05 1/234 5678'));
-        $this->assertSame([0.0, 0.0, 0.0, ''], $this->monitoring->formatLoadAvg('1 2'));
-        $this->assertSame([0.0, 0.0, 0.0, ''], $this->monitoring->formatLoadAvg(''));
+        // Réponse illisible : non relevée (null), jamais des 0
+        $this->assertNull($this->monitoring->formatLoadAvg('1 2', 'Équipement'));
+        $this->assertNull($this->monitoring->formatLoadAvg('a b c', 'Équipement'));
+        $this->assertNull($this->monitoring->formatLoadAvg('', 'Équipement'));
+        $this->assertSame(['[Équipement][VALUES] Load: unreadable answer (1 2)', '[Équipement][VALUES] Load: unreadable answer (a b c)'], $this->logMessagesContaining('unreadable answer', 'Monitoring', 'debug'));
     }
 
     public function testMemory(): void {
@@ -130,7 +137,10 @@ final class FormatTest extends MonitoringTestCase {
             [0.0, 0.0, 'eth0', 'N/A', 'TX : 0 o - RX : 0 o', 'Carte Réseau : eth0 - IP : N/A'],
             $this->monitoring->formatNetwork('eth0 0 0', '', 'Équipement')
         );
-        $this->assertSame([0.0, 0.0, '', '192.168.0.30', '', ''], $this->monitoring->formatNetwork('eth0 1', '192.168.0.30', 'Équipement'));
+        // Réponse illisible : non relevée (null)
+        $this->assertNull($this->monitoring->formatNetwork('eth0 1', '192.168.0.30', 'Équipement'));
+        $this->assertNull($this->monitoring->formatNetwork('eth0 - -', '192.168.0.30', 'Équipement'));
+        $this->assertNull($this->monitoring->formatNetwork('', '192.168.0.30', 'Équipement'));
     }
 
     public function testCpuFrequencyUnitDependsOnTheArchitecture(): void {

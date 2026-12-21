@@ -95,6 +95,16 @@ final class UnreadValueTest extends MonitoringTestCase {
         $this->assertArrayNotHasKey('swap_used_percent', $values);
     }
 
+    public function testUnreadableLoadIsNotPublishedAsZero(): void {
+        $this->assertArrayHasKey('load_avg_1mn', $this->collect());
+
+        $values = $this->collect(['LoadAverage' => 'a b c']);
+        $this->assertArrayNotHasKey('load_avg_1mn', $values);
+        $this->assertArrayNotHasKey('load_avg', $values);
+        $this->assertArrayHasKey('memory_available_percent', $values, 'les autres valeurs sont publiées');
+        $this->assertSame(['[Équipement][VALUES] Load: no value on this collection, last value kept'], $this->stateLogs());
+    }
+
     public function testUnreadableAnswerIsNotPublishedAsZeros(): void {
         $this->assertArrayHasKey('hdd_free_percent', $this->collect());
 

@@ -24,6 +24,7 @@ final class FileSourceTest extends MonitoringTestCase {
         file_put_contents($this->dir . '/hwmon5/temp1_input', "65000\n"); // Package id 0
         file_put_contents($this->dir . '/hwmon5/temp2_input', "58000\n"); // Core 0
         file_put_contents($this->dir . '/hwmon5/scaling_cur_freq', "1600000\n");
+        file_put_contents($this->dir . '/hwmon5/cpuinfo_max_freq', "N/A\n");
     }
 
     public function testPatternReadsTheFirstMatchingFile(): void {
@@ -44,6 +45,14 @@ final class FileSourceTest extends MonitoringTestCase {
         $this->assertSame(
             ['cpu_temp' => '', 'cpu_temp_id' => 'KO'],
             $this->monitoring->getCPUTemp([1 => ['file', $this->dir . '/hwmon9/temp?_input']], 'Équipement')
+        );
+    }
+
+    public function testFrequencyThatIsNotANumberGivesWayToTheNextSource(): void {
+        // Tout sauf chiffres, point et virgule est retiré (« N/A » devient vide) : la source suivante est essayée
+        $this->assertSame(
+            ['cpu_freq' => '1600000', 'cpu_freq_id' => 2],
+            $this->monitoring->getCPUFreq([1 => ['file', $this->dir . '/hwmon5/cpuinfo_max_freq'], 2 => ['file', $this->dir . '/hwmon*/scaling_cur_freq']], 'Équipement')
         );
     }
 
