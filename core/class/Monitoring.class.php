@@ -2453,6 +2453,15 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
+	 * Commande qui lit une source locale de type « file » (getCommands) : le chemin peut contenir un motif (?, *), le
+	 * premier fichier trouvé, par ordre alphabétique, est lu (temp?_input : temp1_input) ; '' si aucun ne correspond.
+	 */
+	private static function readFileCommand(string $path): string {
+		$files = glob($path);
+		return empty($files) ? '' : 'cat ' . escapeshellarg($files[0]) . ' 2>/dev/null';
+	}
+
+	/**
 	 * @param array<int|string, array{string, string}>|string $hddCmds commandes candidates ([type, commande] par identifiant) ou commande unique
 	 * @return array{hdd_value: string, hdd_id: int|string}
 	 */
@@ -2461,8 +2470,8 @@ class Monitoring extends eqLogic {
 		if (is_array($hddCmds)) {
 			$result['hdd_id'] = 'KO';
 			foreach ($hddCmds as $id => [$type, $command]) {
-				if ($localOrRemote == 'local' && $type == 'file' && file_exists($command)) {
-					$hdd_cmd = "cat " . $command . " 2>/dev/null";
+				if ($localOrRemote == 'local' && $type == 'file') {
+					$hdd_cmd = self::readFileCommand($command);
 				} elseif ($type == 'cmd') {
 					$hdd_cmd = $command;
 				} else {
@@ -2488,8 +2497,8 @@ class Monitoring extends eqLogic {
 	public function getCPUFreq(array $cpuFreqArray, string $equipement, string $localOrRemote = 'local', ?string $hostId = '', float $cmd_delay = 0.0): array {
 		$result = ['cpu_freq' => '', 'cpu_freq_id' => 'KO'];
 		foreach ($cpuFreqArray as $id => [$type, $command]) {
-			if ($localOrRemote == 'local' && $type == 'file' && file_exists($command)) {
-				$cpu_freq_cmd = "cat " . $command . " 2>/dev/null";
+			if ($localOrRemote == 'local' && $type == 'file') {
+				$cpu_freq_cmd = self::readFileCommand($command);
 			} elseif ($type == 'cmd') {
 				$cpu_freq_cmd = $command;
 			} else {
@@ -2523,8 +2532,8 @@ class Monitoring extends eqLogic {
 		} elseif (is_array($tempArray)) {
 			$result['cpu_temp_id'] = 'KO';
 			foreach ($tempArray as $id => [$type, $command]) {
-				if ($localoudistant == 'local' && $type == 'file' && file_exists($command)) {
-					$cpu_temp_cmd = "cat " . $command . " 2>/dev/null";
+				if ($localoudistant == 'local' && $type == 'file') {
+					$cpu_temp_cmd = self::readFileCommand($command);
 				} elseif ($type == 'cmd') {
 					$cpu_temp_cmd = $command;
 				} else {
@@ -2949,7 +2958,7 @@ class Monitoring extends eqLogic {
 				'cpu_freq' => $cpu_freq_x86_array,
 				'cpu_temp' => [
 					1 => ['file', "/sys/devices/virtual/thermal/thermal_zone0/temp"], // OK Dell Wyse
-					2 => ['file', "/sys/devices/platform/coretemp.0/hwmon/hwmon0/temp?_input"], // OK AOpen DE2700
+					2 => ['file', "/sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input"], // OK AOpen DE2700 ; temp1 : processeur entier (Package)
 					3 => ['cmd', "timeout 3 cat $(find /sys/devices/* -name temp*_input | head -1) 2>/dev/null"], // OK AMD Ryzen
 					4 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"], // OK by sensors
 					5 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"MB Temperature\")) { printf(\"%f\",$3);} }'"] // OK by sensors MB
@@ -3043,7 +3052,7 @@ class Monitoring extends eqLogic {
 				'cpu_temp' => [
 					1 => ['cmd', "cat /sys/devices/virtual/thermal/thermal_zone0/temp 2>/dev/null"], // Default
 					2 => ['cmd', "cat /sys/devices/virtual/thermal/thermal_zone1/temp 2>/dev/null"], // Default Zone 1
-					3 => ['cmd', "cat /sys/devices/platform/coretemp.0/hwmon/hwmon0/temp?_input 2>/dev/null"], // OK AOpen DE2700
+					3 => ['cmd', "cat /sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input 2>/dev/null | head -1"], // OK AOpen DE2700 ; temp1 : processeur entier (Package)
 					4 => ['cmd', "timeout 3 cat $(find /sys/devices/* -name temp*_input | head -1) 2>/dev/null"], // OK Search temp?_input
 					5 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"], // OK by sensors
 					6 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"MB Temperature\")) { printf(\"%f\",$3);} }'"] // OK by sensors
