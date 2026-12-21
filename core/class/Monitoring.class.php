@@ -33,6 +33,13 @@ class Monitoring extends eqLogic {
 		'hddesata' => ['synologyesata', 'SynoHDDeSATA', 'Syno HDDeSATA'],
 	];
 
+	/**
+	 * Valeur d'une clé des fichiers /etc/*-release (sprintf : motif de la ligne, comme '^PRETTY_NAME'), sans guillemets ;
+	 * première ligne trouvée seulement (une seule valeur si plusieurs fichiers ont la clé). Détection du système distant
+	 * et getCommands().
+	 */
+	private const RELEASE_COMMAND = "awk -F'=' '/%s/ { gsub(/\"/, \"\", $2); print $2; exit }' /etc/*-release";
+
 	/** @var array<int|string, true> équipements dont le délai invalide a déjà été signalé (localTimeout) */
 	private static array $_invalidTimeoutLogged = [];
 
@@ -1330,7 +1337,7 @@ class Monitoring extends eqLogic {
 
 			if (!$foundLXC) {
 				// Search with distri_name
-				$distri_name_cmd = "awk -F'=' '/^PRETTY_NAME/ { print $2 }' /etc/*-release | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
+				$distri_name_cmd = sprintf(self::RELEASE_COMMAND, '^PRETTY_NAME');
 				$distri_name_value = $this->execSSH($hostId, $distri_name_cmd, 'DistriName');
 
 				// Search for specific distribution in distri_name_value
@@ -1414,8 +1421,7 @@ class Monitoring extends eqLogic {
 		$sensors_package_command = "LC_ALL=C sensors | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4); exit } }'";
 		$load_avg_command = "cat /proc/loadavg";
 		$uptime_command = "awk '{ print $1 }' /proc/uptime";
-		// Première ligne trouvée seulement (une seule valeur si plusieurs fichiers *-release ont la clé), sans guillemets
-		$release_command = "awk -F'=' '/%s/ { gsub(/\"/, \"\", $2); print $2; exit }' /etc/*-release";
+		$release_command = self::RELEASE_COMMAND;
 		
 		$cpu_freq_x86_array = [
 			1 => ['cmd', "LC_ALL=C lscpu | grep -Ei '^CPU( max)? MHz' | awk '{ print \$NF }'"], // OK pour LXC Linux, Proxmox, Debian 10/11
