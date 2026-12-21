@@ -58,17 +58,24 @@ final class UnreadValueTest extends MonitoringTestCase {
     public function testUnreadValueIsNotPublishedAndSignaledOnceOnEachChange(): void {
         $this->assertArrayHasKey('memory_available_percent', $this->collect());
 
+        // Sous Linux, la même commande lit la mémoire et le swap : sans réponse, ni l'un ni l'autre n'est relevé
         $values = $this->collect(['Memory' => '']);
         $this->assertArrayNotHasKey('memory_available_percent', $values);
         $this->assertArrayNotHasKey('memory', $values);
+        $this->assertArrayNotHasKey('swap_total', $values);
         $this->assertArrayHasKey('hdd_free_percent', $values, 'les autres valeurs sont publiées');
         $this->collect(['Memory' => '']);
-        $this->assertSame(['[Équipement][VALUES] Memory: no value on this collection, last value kept'], $this->stateLogs());
+        $this->assertSame([
+            '[Équipement][VALUES] Memory: no value on this collection, last value kept',
+            '[Équipement][VALUES] Swap: no value on this collection, last value kept',
+        ], $this->stateLogs());
 
         $this->assertArrayHasKey('memory_available_percent', $this->collect());
         $this->assertSame([
             '[Équipement][VALUES] Memory: no value on this collection, last value kept',
+            '[Équipement][VALUES] Swap: no value on this collection, last value kept',
             '[Équipement][VALUES] Memory: value read again',
+            '[Équipement][VALUES] Swap: value read again',
         ], $this->stateLogs());
     }
 
@@ -89,7 +96,7 @@ final class UnreadValueTest extends MonitoringTestCase {
     }
 
     public function testNoSwapPublishesNoPercentage(): void {
-        $values = $this->collect(['Swap' => 'SwapTotal: 0 SwapFree: 0']);
+        $values = $this->collect(['Memory' => str_replace('SwapTotal: 2000000 SwapFree: 1900000', 'SwapTotal: 0 SwapFree: 0', $this->outputs['Memory'])]);
         $this->assertSame(0.0, $values['swap_total']);
         $this->assertArrayNotHasKey('swap_free_percent', $values);
         $this->assertArrayNotHasKey('swap_used_percent', $values);

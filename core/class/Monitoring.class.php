@@ -1397,12 +1397,10 @@ class Monitoring extends eqLogic {
 		// Lorsque la commande getconf n'est pas disponible
 		$distri_bits_command_alt = "uname -m | grep -q '64' && echo \"64\" || echo \"32\"";
 
-		// Mémoire sous Linux (FreeBSD a sa propre commande, plus bas) : champs utiles de /proc/meminfo (valeurs du noyau, en
-		// Ko, jamais traduites, quelle que soit la version de free), « Nom: valeur » sur une ligne ; les calculs sont faits
-		// par formatMemory()
-		$memory_command = "awk -v ORS=' ' '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable|Shmem):/ { print $1, $2 }' /proc/meminfo";
-		// Swap sous Linux (FreeBSD : swapinfo, plus bas) : champs de /proc/meminfo, comme la mémoire ; calculs par formatSwap()
-		$swap_command = "awk -v ORS=' ' '/^(SwapTotal|SwapFree):/ { print $1, $2 }' /proc/meminfo";
+		// Mémoire et swap sous Linux, en une seule lecture (FreeBSD a ses propres commandes, plus bas) : champs utiles de
+		// /proc/meminfo (valeurs du noyau, en Ko, jamais traduites, quelle que soit la version de free), « Nom: valeur » sur
+		// une ligne ; les calculs sont faits par formatMemory() et formatSwap(), chacune sur ses champs
+		$memory_command = "awk -v ORS=' ' '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable|Shmem|SwapTotal|SwapFree):/ { print $1, $2 }' /proc/meminfo";
 		// Carte réseau trouvée par son nom exact (ni un VLAN eth0.100@eth0, ni un nom proche comme veth0), une seule ligne
 		// ou une seule adresse ; /proc/net/dev : « nom: » suivi ou non d'une espace (le premier « : » devient une espace)
 		$network_command = "cat /proc/net/dev | awk -v iface=\"%s\" '{ sub(/:/, \" \") } $1 == iface { print $1, $2, $10; exit }'";
@@ -1444,7 +1442,6 @@ class Monitoring extends eqLogic {
 			'uptime' => $uptime_command,
 			'load_avg' => $load_avg_command,
 			'memory' => $memory_command,
-			'swap' => $swap_command,
 			'hdd' => sprintf($hdd_command, '/$'),
 			'network' => sprintf($network_command, $cartereseau), // on récupère le nom de la carte en plus pour l'afficher dans les infos
 			'network_ip' => sprintf($network_ip_command, $cartereseau),
@@ -1507,7 +1504,6 @@ class Monitoring extends eqLogic {
 			'uptime' => $uptime_command,
 			'load_avg' => $load_avg_command,
 			'memory' => $memory_command,
-			'swap' => $swap_command,
 			'network' => sprintf($network_command, $cartereseau), // on récupère le nom de la carte en plus pour l'afficher dans les infos
 			'network_ip' => sprintf($network_ip_command, $cartereseau),
 		];
@@ -2437,7 +2433,8 @@ class Monitoring extends eqLogic {
 					$uptime_value = $this->execSSH($hostId, $commands['uptime'], 'Uptime', $cmd_delay);
 					$load_avg_value = $this->execSSH($hostId, $commands['load_avg'], 'LoadAverage', $cmd_delay);
 					$memory_value = $this->execSSH($hostId, $commands['memory'], 'Memory', $cmd_delay);
-					$swap_value = $this->execSSH($hostId, $commands['swap'], 'Swap', $cmd_delay);
+					// Swap : commande à part (FreeBSD), sinon lu par la commande de la mémoire (/proc/meminfo)
+					$swap_value = isset($commands['swap']) ? $this->execSSH($hostId, $commands['swap'], 'Swap', $cmd_delay) : $memory_value;
 					
 					// Récupération des infos HDD
 					['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], $equipement, 'remote', $hostId, $cmd_delay);
@@ -2513,7 +2510,7 @@ class Monitoring extends eqLogic {
 
 					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] Uptime = ' . $uptime_value . ' | LoadAverage = ' . $load_avg_value);
 
-					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] Memory = ' . $memory_value . ' | Swap = ' . $swap_value . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
+					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] Memory = ' . $memory_value . (isset($commands['swap']) ? ' | Swap = ' . $swap_value : '') . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
 
 					if ($isSynology) {
 						$synoHddLog = [];
@@ -2566,7 +2563,8 @@ class Monitoring extends eqLogic {
 				$uptime_value = $this->execSRV($commands['uptime'], 'Uptime', true, $cmd_delay);
 				$load_avg_value = $this->execSRV($commands['load_avg'], 'LoadAverage', true, $cmd_delay);
 				$memory_value = $this->execSRV($commands['memory'], 'Memory', true, $cmd_delay);
-				$swap_value = $this->execSRV($commands['swap'], 'Swap', true, $cmd_delay);
+				// Swap : commande à part (FreeBSD), sinon lu par la commande de la mémoire (/proc/meminfo)
+				$swap_value = isset($commands['swap']) ? $this->execSRV($commands['swap'], 'Swap', true, $cmd_delay) : $memory_value;
 				$network_value = $cartereseauError === null ? $this->execSRV($commands['network'], 'NetworkRXTX', true, $cmd_delay) : '';
 				$network_ip_value = $cartereseauError === null ? $this->execSRV($commands['network_ip'], 'NetworkIP', true, $cmd_delay) : '';
 				
@@ -2589,7 +2587,7 @@ class Monitoring extends eqLogic {
 				
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] ARMv = ' . $ARMv . ' | DistriName = ' . $distri_name_value . ' | DistriBits = ' . $distri_bits . ' | OsVersion = ' . $os_version_value);
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] Uptime = ' . $uptime_value . ' | LoadAverage = ' . $load_avg_value);
-				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] Memory = ' . $memory_value . ' | Swap = ' . $swap_value . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
+				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] Memory = ' . $memory_value . (isset($commands['swap']) ? ' | Swap = ' . $swap_value : '') . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] NetworkRXTX = ' . $network_value . ' | NetworkIP = ' . $network_ip_value);
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] NbCPU = ' . $cpu_nb . ' | CPUFreq = ' . $cpu_freq . ' (Id: ' . $cpu_freq_id . ') | CPUTemp = ' . $cpu_temp . ' (Id: ' . $cpu_temp_id . ')');
 
