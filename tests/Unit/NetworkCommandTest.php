@@ -6,7 +6,7 @@ use Monitoring\Tests\Support\MonitoringTestCase;
 
 /**
  * Commandes réseau de getCommands() (adresse IP, trafic TX/RX), exécutées par sh sur des sorties inventées : de faux
- * programmes ip, cat (pour /proc/net/dev), netstat et ifconfig sont placés en tête du PATH. La carte est trouvée par
+ * programmes ip, netstat et ifconfig sont placés en tête du PATH, /proc/net/dev est remplacé par un fichier du test. La carte est trouvée par
  * son nom exact : ni un VLAN (eth0.100@eth0), ni un nom proche (veth0, eth10, em0.100), et une seule adresse quand la
  * carte en a plusieurs.
  */
@@ -58,9 +58,6 @@ final class NetworkCommandTest extends MonitoringTestCase {
         $this->fakeProgram('netstat', self::NETSTAT);
         $this->fakeProgram('ifconfig', self::IFCONFIG);
         file_put_contents($this->bin . '/proc-net-dev', self::PROC_NET_DEV . "\n");
-        // cat : /proc/net/dev inventé, tout autre fichier lu normalement
-        file_put_contents($this->bin . '/cat', "#!/bin/sh\nif [ \"\$1\" = /proc/net/dev ]; then exec /bin/cat " . escapeshellarg($this->bin . '/proc-net-dev') . "; fi\nexec /bin/cat \"\$@\"\n");
-        chmod($this->bin . '/cat', 0755);
     }
 
     private function fakeProgram(string $name, string $output): void {
@@ -70,9 +67,11 @@ final class NetworkCommandTest extends MonitoringTestCase {
     }
 
     /**
-     * Sortie de la commande, exécutée par sh comme exec() de PHP, espaces de début et de fin retirés (execSRV, execSSH).
+     * Sortie de la commande, exécutée par sh comme exec() de PHP, /proc/net/dev remplacé par le fichier du test, espaces
+     * de début et de fin retirés (execSRV, execSSH).
      */
     private function commandOutput(string $command): string {
+        $command = str_replace(' /proc/net/dev', ' ' . escapeshellarg($this->bin . '/proc-net-dev'), $command);
         $process = proc_open(['/bin/sh', '-c', $command], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => $this->bin . ':/usr/bin:/bin']);
         $output = stream_get_contents($pipes[1]);
         fclose($pipes[1]);
