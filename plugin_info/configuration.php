@@ -106,18 +106,17 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
                     <?php if ($_sshmState['source'] !== null) { ?>
                         <span style="margin-left:10px;"><?php echo sprintf(__('Installé depuis : %s (%s)', __FILE__), htmlspecialchars($_sourceName($_sshmState['source'])), htmlspecialchars((string) $_sshmState['channel'])) ?></span>
                     <?php } ?>
+                    <?php if ($_sshmButton !== null && !$_sshmNeedsChannel) { ?>
+                        <button type="button" class="btn btn-success btn-sm" id="btn_installSSHM" style="margin-left:10px;"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></button>
+                    <?php } ?>
                 </div>
             </div>
-            <?php if ($_sshmButton !== null) { ?>
+            <?php if ($_sshmButton !== null && $_sshmNeedsChannel) { ?>
             <div class="form-group">
                 <label class="col-md-3 control-label">{{Installer SSH Manager depuis}}
                     <sup><i class="fas fa-question-circle tooltips" title="{{Même source que Monitoring. Market : canal stable ou beta ; GitHub : nom de la branche}}"></i></sup>
                 </label>
-                <?php if (!$_sshmNeedsChannel) { ?>
-                    <div class="col-md-3">
-                        <button type="button" class="btn btn-success btn-sm" id="btn_installSSHM"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></button>
-                    </div>
-                <?php } elseif ($_monSource === 'market' || $_monSource === 'github') { ?>
+                <?php if ($_monSource === 'market' || $_monSource === 'github') { ?>
                     <div class="col-md-1">
                         <?php echo $_sourceName($_monSource) ?>
                     </div>
@@ -221,7 +220,7 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
     // et n'appelle pas error (bouton bloqué)
     button.addEventListener('click', () => {
         button.disabled = true
-        button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> {{Installation en cours...}}'
+        button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> {{En cours...}}'
         const done = (message, level) => {
             button.innerHTML = label
             refreshButton()
@@ -243,8 +242,9 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
                 done(data.result || '{{Erreur inconnue}}', 'danger')
                 return
             }
-            done(data.result, 'success')
-            jeedomUtils.reloadPagePrompt('{{SSH Manager est installé}}')
+            // Succès : bouton laissé inactif, la page rechargée affichera le nouvel état
+            button.innerHTML = label
+            jeedomUtils.reloadPagePrompt(data.result)
         })
         .catch((error) => done('{{Installation de SSH Manager}} : ' + (error.message || '{{Erreur réseau}}'), 'danger'))
     })
