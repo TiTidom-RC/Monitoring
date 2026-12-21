@@ -258,20 +258,12 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
                 }
                 source.textContent = '{{Installé depuis : %s (%s)}}'.replace('%s', names[data.result.source] || data.result.source).replace('%s', data.result.channel || '')
             }
-            // Configuration ouverte depuis la page d'un équipement qui affiche l'encart SSH Manager : cette page est
-            // rechargée à la fermeture de la configuration (liste des hôtes et script de SSH Manager)
-            const dialog = button.closest('div.jeeDialog')
-            if (dialog?._jeeDialog && document.querySelector('.sshmMissing')) {
-                const onClose = dialog._jeeDialog.options.onClose
-                dialog._jeeDialog.options.onClose = function () {
-                    dialog._jeeDialog.options.onClose = onClose
-                    onClose?.()
-                    jeedomUtils.loadPage(window.location.href)
-                }
-            }
             button.remove()
             document.getElementById('div_sshmInstall')?.remove()
-            jeedomUtils.showAlert({ message: data.result.message, level: 'success' })
+            // Configuration ouverte depuis la page d'un équipement qui affiche l'encart SSH Manager : la liste des hôtes
+            // n'y apparaîtra qu'après un rechargement de cette page
+            const reload = document.querySelector('.sshmMissing') ? ` {{Rechargez la page de l'équipement pour choisir l'hôte SSH.}}` : ''
+            jeedomUtils.showAlert({ message: data.result.message + '.' + reload, level: 'success' })
         })
         .catch((error) => done('{{Installation de SSH Manager}} : ' + (error.message || '{{Erreur réseau}}'), 'danger'))
     })
