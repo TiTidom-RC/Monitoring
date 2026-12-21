@@ -3874,18 +3874,21 @@ class Monitoring extends eqLogic {
 		$minutes = sprintf('%0.0f', floor(fmod($uptimeNum, 3600) / 60));
 		$seconds = sprintf('%0.2f', fmod($uptimeNum, 60));
 		
-		$uptimeFormated = '';
-		if ($days != '0') {
-			$uptimeFormated .= $days . ' jour' . ($days == '1' ? '' : 's') . (($hours != '0' || $minutes != '0' || $seconds != '0.00') ? ', ' : '');
-		}
+		// Texte affiché par le widget : « 1 jour, 2h 3min 4.56s », sans les parties nulles
+		$parts = [];
 		if ($hours != '0') {
-			$uptimeFormated .= $hours . 'h ';
+			$parts[] = $hours . 'h';
 		}
 		if ($minutes != '0') {
-			$uptimeFormated .= $minutes . 'min ';
+			$parts[] = $minutes . 'min';
 		}
 		if ($seconds != '0.00') {
-			$uptimeFormated .= $seconds . 's';
+			$parts[] = $seconds . 's';
+		}
+		$uptimeFormated = implode(' ', $parts);
+		if ($days != '0') {
+			$daysText = sprintf($days == '1' ? __('%s jour', __FILE__) : __('%s jours', __FILE__), $days);
+			$uptimeFormated = $uptimeFormated === '' ? $daysText : $daysText . ', ' . $uptimeFormated;
 		}
 		return [$uptimeFormated, $uptimeNum];
 	}

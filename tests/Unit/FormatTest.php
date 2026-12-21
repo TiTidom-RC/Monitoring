@@ -45,7 +45,9 @@ final class FormatTest extends MonitoringTestCase {
     public function testUptimeText(): void {
         $this->assertSame(['1 jour, 2h 3min 4.56s', 93784.56], $this->monitoring->formatUptime('93784.56'));
         $this->assertSame(['2 jours', 172800.0], $this->monitoring->formatUptime('172800'));
-        $this->assertSame(['1min ', 60.0], $this->monitoring->formatUptime('60'));
+        $this->assertSame(['1min', 60.0], $this->monitoring->formatUptime('60'));
+        $this->assertSame(['2h', 7200.0], $this->monitoring->formatUptime('7200'));
+        $this->assertSame(['1 jour, 1min', 86460.0], $this->monitoring->formatUptime('86460'));
         $this->assertSame(['', 0.0], $this->monitoring->formatUptime('0'));
     }
 
