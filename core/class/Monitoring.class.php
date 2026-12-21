@@ -36,7 +36,7 @@ class Monitoring extends eqLogic {
 	/** @var array<int|string, true> équipements dont le délai invalide a déjà été signalé (localTimeout) */
 	private static array $_invalidTimeoutLogged = [];
 
-	public static function getConfigForCommunity() {
+	public static function getConfigForCommunity(): string {
 
 		$isSSHMExist = class_exists('sshmanager');
 
@@ -66,7 +66,10 @@ class Monitoring extends eqLogic {
 		return $CommunityInfo;
 	}
 
-	public static function dependancy_install() {
+	/**
+	 * @return array<string, string> script d'installation et son log
+	 */
+	public static function dependancy_install(): array {
 		$_logName = __CLASS__ . '_update';
 		config::save('lastDependancyInstallTime', date('Y-m-d H:i:s'), plugin::byId('Monitoring')->getId());
 
@@ -82,7 +85,10 @@ class Monitoring extends eqLogic {
         return ['log' => log::getPathToLog($_logName)];
     }
 
-	public static function dependancy_info() {
+	/**
+	 * @return array<string, string> log, fichier de progression et état (ok, nok, in_progress) des dépendances
+	 */
+	public static function dependancy_info(): array {
 		$return = [];
 		$return['log'] = log::getPathToLog(__CLASS__ . '_update');
 		$return['progress_file'] = jeedom::getTmpFolder(__CLASS__) . '/dependency';
@@ -136,7 +142,7 @@ class Monitoring extends eqLogic {
 	/**
 	 * Refuse la sauvegarde d'un délai ou d'un nom de carte réseau invalide.
 	 */
-	public function preSave() {
+	public function preSave(): void {
 		$errors = [self::invalidTimeout($this->getConfiguration('timeoutsrv', ''))];
 		$networkCard = trim($this->getConfiguration('cartereseauautre', ''));
 		if ($networkCard !== '') {
@@ -211,7 +217,7 @@ class Monitoring extends eqLogic {
 		return null;
 	}
 
-	public static function pull() {
+	public static function pull(): void {
 		log::add('Monitoring', 'debug', '[PULL] Config Pull :: '. config::byKey('configPull', 'Monitoring'));
 		if (config::byKey('configPull', 'Monitoring') == '1') {
 			// Délai aléatoire de 0 à 15 secondes pour éviter les exécutions simultanées
@@ -233,7 +239,7 @@ class Monitoring extends eqLogic {
 				if ($Monitoring->getConfiguration('pull_use_custom', '0') == '0' && ($Monitoring->getConfiguration('localoudistant') != 'local' || config::byKey('configPullLocal', 'Monitoring') == '0')) {
 					try {
 						$cronState = $Monitoring->getCmd(null, 'cron_status');
-						if (is_object($cronState) && $cronState->execCmd() === 0) {
+						if (is_object($cronState) && (string) $cronState->execCmd() === '0') {
 							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Pull (15min) :: En Pause');
 						} else {
 							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Lancement (15min)');
@@ -257,7 +263,7 @@ class Monitoring extends eqLogic {
 		}
 	}
 
-	public static function pullLocal() {
+	public static function pullLocal(): void {
 		log::add('Monitoring', 'debug', '[PULLLOCAL] Config PullLocal :: '. config::byKey('configPullLocal', 'Monitoring'));
 		if (config::byKey('configPullLocal', 'Monitoring') == '1') {
 			// Délai aléatoire de 0 à 15 secondes pour éviter les exécutions simultanées
@@ -280,7 +286,7 @@ class Monitoring extends eqLogic {
 				if ($Monitoring->getConfiguration('pull_use_custom', '0') == '0' && $Monitoring->getConfiguration('localoudistant') == 'local') {
 					try {
 						$cronState = $Monitoring->getCmd(null, 'cron_status');
-						if (is_object($cronState) && $cronState->execCmd() === 0) {
+						if (is_object($cronState) && (string) $cronState->execCmd() === '0') {
 							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] PullLocal (1min) :: En Pause');
 						} else {
 							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] Lancement (1min)');
@@ -304,20 +310,22 @@ class Monitoring extends eqLogic {
 		}
 	}
 
-	public static function pullCustom($_options) {
+	/**
+	 * @param array{Monitoring_Id: int} $_options options du cron (ID de l'équipement)
+	 */
+	public static function pullCustom(mixed $_options): void {
 		$mem_stats = config::byKey('configStatsMemCustom', 'Monitoring', '0') == '1' ? true : false;
 		if ($mem_stats) {
 			$mem_start_usage = memory_get_usage();
 		}
 
-		/** @var Monitoring $Monitoring */
 		$Monitoring = Monitoring::byId($_options['Monitoring_Id']);
-		if (is_object($Monitoring)) {
+		if ($Monitoring instanceof Monitoring) {
 			if ($mem_stats) {
 				log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' Ko');
 			}
 			$cronState = $Monitoring->getCmd(null, 'cron_status');
-			if (is_object($cronState) && $cronState->execCmd() === 0) {
+			if (is_object($cronState) && (string) $cronState->execCmd() === '0') {
 				log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Pull (Custom) :: En Pause');
 			} else {
 				// Délai aléatoire de 0 à 15 secondes pour éviter les exécutions simultanées
@@ -348,38 +356,39 @@ class Monitoring extends eqLogic {
 	/**
 	 * Collecte lancée en arrière-plan par la sauvegarde d'un équipement (postSave, utils::executeAsync) : même si son
 	 * cron est en pause, sans délai aléatoire (action de l'utilisateur).
+	 *
+	 * @param array{Monitoring_Id: int} $_options options de l'appel (ID de l'équipement)
 	 */
-	public static function pullAfterSave($_options) {
-		/** @var Monitoring $Monitoring */
+	public static function pullAfterSave(mixed $_options): void {
 		$Monitoring = Monitoring::byId($_options['Monitoring_Id']);
-		if (is_object($Monitoring) && $Monitoring->getIsEnable()) {
+		if ($Monitoring instanceof Monitoring && $Monitoring->getIsEnable()) {
 			log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLAFTERSAVE] Lancement (après sauvegarde)');
 			$Monitoring->getInformations();
 			$Monitoring->refreshWidget();
 		}
 	}
 
-	public static function postConfig_configPullLocal($value) {
+	public static function postConfig_configPullLocal(mixed $value): void {
 		log::add('Monitoring', 'debug', '[CONFIG-SAVE] Configuration PullLocal :: ' . $value);
 	}
 
-	public static function postConfig_configPull($value) {
+	public static function postConfig_configPull(mixed $value): void {
 		log::add('Monitoring', 'debug', '[CONFIG-SAVE] Configuration Pull :: ' . $value);
 	}
 
 	// Fonction exécutée automatiquement avant la suppression de l'équipement
-	public function preRemove() {
-		$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => intval($this->getId())]);
+	public function preRemove(): void {
+		$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => (int) $this->getId()]);
 		if (is_object($cron)) {
 			$cron->remove();
 		}
 	}
 
-	public function postUpdate() {
+	public function postUpdate(): void {
 
 	}
 
-	public function postSave() {
+	public function postSave(): void {
 		$orderCmd = 1;
 
 		$MonitoringCmd = $this->getCmd(null, 'refresh');
@@ -2163,13 +2172,13 @@ class Monitoring extends eqLogic {
 		}
 
 		if ($this->getConfiguration('pull_use_custom', '0') == '1') {
-			$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => intval($this->getId())]);
+			$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => (int) $this->getId()]);
 			if (!is_object($cron)) {
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][POSTSAVE] Add CustomPull');
 				$cron = new cron();
 				$cron->setClass('Monitoring');
 				$cron->setFunction('pullCustom');
-				$cron->setOption(['Monitoring_Id' => intval($this->getId())]);
+				$cron->setOption(['Monitoring_Id' => (int) $this->getId()]);
 				$cron->setDeamon(0);
 			}
 			if ($this->getIsEnable()) {
@@ -2188,7 +2197,7 @@ class Monitoring extends eqLogic {
 				$_ExpMatch = [];
 				$_ExpResult = preg_match('/^([0-9,]+|\*)\/([0-9]+)/', $_cronPattern, $_ExpMatch);
 				if ($_ExpResult === 1) {
-					$cron->setTimeout(intval($_ExpMatch[2]));
+					$cron->setTimeout((int) $_ExpMatch[2]);
 					log::add('Monitoring', 'debug', '['. $this->getName() .'][POSTSAVE] CustomPull :: Timeout '. $_ExpMatch[2] .'min');
 				} else {
 					$cron->setTimeout(15);
@@ -2197,7 +2206,7 @@ class Monitoring extends eqLogic {
 			}
 			$cron->save();
 		} else {
-			$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => intval($this->getId())]);
+			$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => (int) $this->getId()]);
 			if (is_object($cron)) {
 				log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Remove CustomPull');
 				$cron->remove();
@@ -2206,13 +2215,14 @@ class Monitoring extends eqLogic {
 
 		// Collecte dans une tâche à part : la sauvegarde n'attend pas l'équipement (connexion, commandes)
 		if ($this->getIsEnable()) {
-			utils::executeAsync(__CLASS__, 'pullAfterSave', ['Monitoring_Id' => intval($this->getId())]);
+			utils::executeAsync(__CLASS__, 'pullAfterSave', ['Monitoring_Id' => (int) $this->getId()]);
 			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Collecte lancée en arrière-plan');
 		} else {
 			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Equipement désactivé : pas de collecte');
 		}
 	}
 
+	/** @var array<string, bool> options de widget lues par le Core */
 	public static $_widgetPossibility = ['custom' => true, 'custom::layout' => false];
 
 	public function toHtml($_version = 'dashboard') {
@@ -2530,25 +2540,31 @@ class Monitoring extends eqLogic {
 		return $result;
 	}
 	
+	/**
+	 * Nom de la version DSM (« DSM 7.2-64570 Update 1 (DS220+) ») d'après /etc.defaults/VERSION, lu sous la forme
+	 * clé=valeur&… ; « DSM (modèle) », avec un avertissement, si la version ou le build manque ou n'est pas du texte.
+	 */
 	public function getSynoVersion(string $_version, string $_syno_model, string $_equipement): string {
-		$result = '';
-
 		parse_str($_version, $syno_version_array);
 		log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Parse version :: OK');
-		
-		if (isset($syno_version_array['productversion'], $syno_version_array['buildnumber'], $syno_version_array['smallfixnumber'])) {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Version :: DSM '.$syno_version_array['productversion'].'-'.$syno_version_array['buildnumber'].' Update '.$syno_version_array['smallfixnumber']);
-			$syno_version_TXT = 'DSM '.$syno_version_array['productversion'].'-'.$syno_version_array['buildnumber'].' Update '.$syno_version_array['smallfixnumber'];
-		} elseif (isset($syno_version_array['productversion'], $syno_version_array['buildnumber'])) {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Version (Version-Build) :: DSM '.$syno_version_array['productversion'].'-'.$syno_version_array['buildnumber']);
-			$syno_version_TXT = 'DSM '.$syno_version_array['productversion'].'-'.$syno_version_array['buildnumber'];
+		// parse_str donne un tableau pour « clé[]=… » : seules les valeurs texte sont reprises
+		[$productVersion, $buildNumber, $smallFixNumber] = array_map(
+			fn (string $key) => is_string($syno_version_array[$key] ?? null) ? $syno_version_array[$key] : null,
+			['productversion', 'buildnumber', 'smallfixnumber']
+		);
+
+		if ($productVersion !== null && $buildNumber !== null && $smallFixNumber !== null) {
+			$syno_version_TXT = 'DSM ' . $productVersion . '-' . $buildNumber . ' Update ' . $smallFixNumber;
+			log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Version :: ' . $syno_version_TXT);
+		} elseif ($productVersion !== null && $buildNumber !== null) {
+			$syno_version_TXT = 'DSM ' . $productVersion . '-' . $buildNumber;
+			log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Version (Version-Build) :: ' . $syno_version_TXT);
 		} else {
-			log::add('Monitoring', 'error', '['. $_equipement .'][DSM/SRM] Version :: KO');
+			log::add('Monitoring', 'warning', '['. $_equipement .'][DSM/SRM] Version :: KO');
 			$syno_version_TXT = 'DSM';
 		}
-		
-		$result = $syno_version_TXT . ' (' . trim($_syno_model) . ')';
-		return $result;
+
+		return $syno_version_TXT . ' (' . trim($_syno_model) . ')';
 	}
 
 	public function getStats(cmd $cmd, string $cmdName, int $precision = 2): ?string {
@@ -2559,9 +2575,9 @@ class Monitoring extends eqLogic {
 				$historyStatistique = $cmd->getStatistique($startHist, date('Y-m-d H:i:s'));
 				if ($historyStatistique['avg'] == 0 && $historyStatistique['min'] == 0 && $historyStatistique['max'] == 0) {
 					$cmd_value = $cmd->execCmd();
-					$cmd->setConfiguration($cmdName . '_averageHistory', round(floatval($cmd_value), $precision));
-					$cmd->setConfiguration($cmdName . '_minHistory', round(floatval($cmd_value), $precision));
-					$cmd->setConfiguration($cmdName . '_maxHistory', round(floatval($cmd_value), $precision));
+					$cmd->setConfiguration($cmdName . '_averageHistory', round((float) $cmd_value, $precision));
+					$cmd->setConfiguration($cmdName . '_minHistory', round((float) $cmd_value, $precision));
+					$cmd->setConfiguration($cmdName . '_maxHistory', round((float) $cmd_value, $precision));
 					$cmd->save();
 				} else {
 					$cmd->setConfiguration($cmdName . '_averageHistory', round($historyStatistique['avg'], $precision));
@@ -2572,7 +2588,7 @@ class Monitoring extends eqLogic {
 				// Tendance
 				if ($this->getConfiguration('stats_tendance', '0') == '1') {
 					$tendance = $cmd->getTendance($startHist, date('Y-m-d H:i:s'));
-					$tendanceEntry = $cmd->getName() . ' = ' . strval($tendance);
+					$tendanceEntry = $cmd->getName() . ' = ' . (string) $tendance;
 					if ($tendance > config::byKey('historyCalculTendanceThresholddMax')) {
 						$cmd->setConfiguration($cmdName . '_tendance', 'arrow-up');
 					} elseif ($tendance < config::byKey('historyCalculTendanceThresholddMin')) {
@@ -2600,56 +2616,21 @@ class Monitoring extends eqLogic {
 	}
 
 	public function getDefaultIcon(string $cmdName): string {
-		$icon = '';
-		switch ($cmdName) {
-			case 'distri_name':
-				$icon = '<i class="fab fa-linux"></i>';
-				break;
-			case 'load_avg':
-				$icon = '<i class="fas fa-chart-line"></i>';
-				break;
-			case 'uptime':
-				$icon = '<i class="fas fa-hourglass-half"></i>';
-				break;
-			case 'hdd':
-				$icon = '<i class="fas fa-hdd"></i>';
-				break;
-			case 'memory':
-				$icon = '<i class="fas fa-database"></i>';
-				break;
-			case 'swap':
-				// $icon = '<i class="fas fa-exchange-alt"></i>';
-				$icon = '<i class="fas fa-layer-group"></i>';
-				break;
-			case 'network':
-				$icon = '<i class="fas fa-network-wired"></i>';
-				break;
-			case 'network_infos':
-				$icon = '<i class="fas fas fa-ethernet"></i>';
-				break;
-			case 'cpu':
-				$icon = '<i class="fas fa-microchip"></i>';
-				break;
-			case 'syno_hddv2':
-			case 'syno_hddv3':
-			case 'syno_hddv4':
-				$icon = '<i class="far fa-hdd"></i>';
-				break;
-			case 'syno_hddusb':
-			case 'syno_hddesata':
-				$icon = '<i class="fab fa-usb"></i>';
-				break;
-			case 'perso1':
-			case 'perso2':
-			case 'perso3':
-			case 'perso4':
-				$icon = '<i class="fas fa-cogs"></i>';
-				break;
-			default:
-				$icon = '';
-				break;
-		}
-		return $icon;
+		return match ($cmdName) {
+			'distri_name' => '<i class="fab fa-linux"></i>',
+			'load_avg' => '<i class="fas fa-chart-line"></i>',
+			'uptime' => '<i class="fas fa-hourglass-half"></i>',
+			'hdd' => '<i class="fas fa-hdd"></i>',
+			'memory' => '<i class="fas fa-database"></i>',
+			'swap' => '<i class="fas fa-layer-group"></i>',
+			'network' => '<i class="fas fa-network-wired"></i>',
+			'network_infos' => '<i class="fas fas fa-ethernet"></i>',
+			'cpu' => '<i class="fas fa-microchip"></i>',
+			'syno_hddv2', 'syno_hddv3', 'syno_hddv4' => '<i class="far fa-hdd"></i>',
+			'syno_hddusb', 'syno_hddesata' => '<i class="fab fa-usb"></i>',
+			'perso1', 'perso2', 'perso3', 'perso4' => '<i class="fas fa-cogs"></i>',
+			default => '',
+		};
 	}
 
 	/**
@@ -2666,6 +2647,10 @@ class Monitoring extends eqLogic {
 		) ?? '';
 	}
 
+	/**
+	 * @param list<string> $cmdOptions éléments du widget à remplir pour cette commande (icon, value…)
+	 * @param array<string, mixed> $replace remplacements du modèle du widget, complétés
+	 */
 	public function getCmdReplace(string $cmdName, array $cmdOptions, array &$replace): void {
 		$cmd = $this->getCmd(null, $cmdName);
 		$isCmdObject = is_object($cmd);
@@ -2880,6 +2865,10 @@ class Monitoring extends eqLogic {
 		return [$archKey, $archSubKey, $archKeyType, $ARMv, $distri_name_value];
 	}
 
+	/**
+	 * @param array<string, string> $cartesreseau_multi cartes réseau supplémentaires (nom sûr => nom de la carte)
+	 * @return array<string, mixed> commande de chaque relevé, par nom
+	 */
 	public function getCommands(string $key, string $subKey = '', string $cartereseau = '', array $cartesreseau_multi = [], string $confLocalorRemote = 'local'): array {
 		if (!empty($subKey)) {
 			log::add('Monitoring', 'debug', '['. $this->getName() .'][getCommands] Key / SubKey (LocalorRemote) :: ' . $key . ' / ' . $subKey . ' (' . $confLocalorRemote . ')');
@@ -3438,6 +3427,9 @@ class Monitoring extends eqLogic {
 		return $wifi_temp;
 	}
 
+	/**
+	 * @return array{string, int, int, int, int} texte, nombre total, WiFi 2,4 GHz, WiFi 5 GHz, filaires
+	 */
 	public function formatAsusWRTClients(string $_clients, string $_equipement): array {
 		[$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired] = ['', 0, 0, 0, 0];
 		if (empty($_clients)) {
@@ -3470,6 +3462,9 @@ class Monitoring extends eqLogic {
 		return [$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired];
 	}
 
+	/**
+	 * @return array{string, float, float} texte, fréquence en MHz, température
+	 */
 	public function formatCPU(string $_cpu_nb, string $_cpu_freq, string $_cpu_temp, string $_OS, string $_equipement): array {
 		$unitCPUFreq = [
 			'syno' => 'MHz',
@@ -3497,13 +3492,16 @@ class Monitoring extends eqLogic {
 		$cpu_temp = $this->formatTemp($_cpu_temp);
 
 		// CPU
-		$cpu = (floatval($cpu_freq) == 0) ? $_cpu_nb . ' Socket(s)' : $_cpu_nb . ' - ' . $cpu_freq_txt;
+		$cpu = ((float) $cpu_freq == 0) ? $_cpu_nb . ' Socket(s)' : $_cpu_nb . ' - ' . $cpu_freq_txt;
 
 		// CPU, CPUFreq, CPU Temp
 		return [$cpu, $cpu_freq, $cpu_temp];
 
 	}
 
+	/**
+	 * @return array{float, float, string, string, string, string} TX et RX en Mo, carte, IP, texte des volumes, texte de la carte
+	 */
 	public function formatNetwork(string $_network_txrx, string $_network_ip, string $_equipement): array {
 		// Network TX, Network RX, Network Name, Network Ip, Text
 		$network_ip = !empty($_network_ip) ? $_network_ip : 'N/A';
@@ -3521,8 +3519,8 @@ class Monitoring extends eqLogic {
 		}
 
 		// TX, RX, Name, Network Text, NetworkInfos Text
-		$network_tx = intval($network_data[2]);
-		$network_rx = intval($network_data[1]);
+		$network_tx = (int) $network_data[2];
+		$network_rx = (int) $network_data[1];
 		$network_name = $network_data[0];
 
 		$network = __('TX', __FILE__) . ' : ' . $this->formatSize($network_tx) . ' - ' . __('RX', __FILE__) . ' : ' . $this->formatSize($network_rx);
@@ -3538,6 +3536,9 @@ class Monitoring extends eqLogic {
 		return $result;
 	}
 
+	/**
+	 * @return array{float, float, float, float, float, string} total, utilisé et libre en Mo, utilisé et libre en %, texte
+	 */
 	public function formatSwap(string $_swap, string $_equipement): array {
 		// Total, Used, Free, Used %, Free %, Text
 		$result = [0.00, 0.00, 0.00, 0.0, 0.0, ''];
@@ -3552,9 +3553,9 @@ class Monitoring extends eqLogic {
 		}
 
 		// Total, Used, Free, Used %, Free %, Text
-		$swap_total = intval($swap_data[0]);
-		$swap_used = intval($swap_data[1]);
-		$swap_free = intval($swap_data[2]);
+		$swap_total = (int) $swap_data[0];
+		$swap_used = (int) $swap_data[1];
+		$swap_free = (int) $swap_data[2];
 
 		if ($swap_total != 0) {
 			$swap_used_percent = round($swap_used / $swap_total * 100, 1);
@@ -3577,6 +3578,9 @@ class Monitoring extends eqLogic {
 		return $result;
 	}
 
+	/**
+	 * @return array{float|int, float|int, float|int, float|int, float|int, float, float, float, string} total, utilisée, libre, cache, disponible en Mo, utilisée, libre et disponible en %, texte
+	 */
 	public function formatMemory(string $_memory, string $_archKey, string $_equipement): array {
 		$result = [0, 0, 0, 0, 0, 0.0, 0.0, 0.0, ''];
 
@@ -3593,17 +3597,17 @@ class Monitoring extends eqLogic {
 			// Total, Used, Free, Buff/Cache, Available, Used %, Free %, Buff/Cache %, Text
 
 			if (stripos($_archKey, 'FreeBSD') !== false) {
-				$memory_total = intval(intval($memory_data[0]) / 1024);
-				$memory_used = intval(intval($memory_data[1]) / 1024);
-				$memory_free = intval(intval($memory_data[2]) / 1024);
-				$memory_buffcache = intval(intval($memory_data[3])	/ 1024);
-				$memory_available = intval(intval($memory_data[4])	/ 1024);
+				$memory_total = (int) ((int) $memory_data[0] / 1024);
+				$memory_used = (int) ((int) $memory_data[1] / 1024);
+				$memory_free = (int) ((int) $memory_data[2] / 1024);
+				$memory_buffcache = (int) ((int) $memory_data[3] / 1024);
+				$memory_available = (int) ((int) $memory_data[4] / 1024);
 			} else {
-				$memory_total = intval($memory_data[0]);
-				$memory_used = intval($memory_data[1]);
-				$memory_free = intval($memory_data[2]);
-				$memory_buffcache = intval($memory_data[3]);
-				$memory_available = intval($memory_data[4]);
+				$memory_total = (int) $memory_data[0];
+				$memory_used = (int) $memory_data[1];
+				$memory_free = (int) $memory_data[2];
+				$memory_buffcache = (int) $memory_data[3];
+				$memory_available = (int) $memory_data[4];
 			}
 
 			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory :: Total = ' . $memory_total . ' | Used = ' . $memory_used . ' | Free = ' . $memory_free . ' | Buff/Cache = ' . $memory_buffcache . ' | Available = ' . $memory_available);
@@ -3639,8 +3643,8 @@ class Monitoring extends eqLogic {
 			}
 
 			// Total, Used*, Free, Buff/Cache = N/A, Available = N/A, Free %, Used %, Text
-			$memory_total = intval($memory_data[0]);
-			$memory_free = intval($memory_data[1]);
+			$memory_total = (int) $memory_data[0];
+			$memory_free = (int) $memory_data[1];
 			$memory_used = $memory_total - $memory_free;
 
 			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Total :: ' . $memory_total);
@@ -3670,6 +3674,9 @@ class Monitoring extends eqLogic {
 		return $result;
 	}
 
+	/**
+	 * @return array{float, float, float, string} charge sur 1, 5 et 15 minutes, texte
+	 */
 	public function formatLoadAvg(string $load): array {
 		$result = [0.0, 0.0, 0.0, ''];
 		if (empty($load)) {
@@ -3680,9 +3687,9 @@ class Monitoring extends eqLogic {
 			return $result;
 		}
 		// Load 1, 5, 15
-		$load_1 = floatval($load_data[0]);
-		$load_5 = floatval($load_data[1]);
-		$load_15 = floatval($load_data[2]);
+		$load_1 = (float) $load_data[0];
+		$load_5 = (float) $load_data[1];
+		$load_15 = (float) $load_data[2];
 
 		$load_txt =  '1 min : ' . $load_1 . ' - 5 min : ' . $load_5 . ' - 15 min : ' . $load_15;
 
@@ -3690,6 +3697,9 @@ class Monitoring extends eqLogic {
 		return $result;
 	}
 
+	/**
+	 * @return array{float, float, float, float, float, string} total, utilisé et libre en Mo, utilisé et libre en %, texte
+	 */
 	public function formatHDD(string $hdd_value, string $hdd_name, string $equipement): array {
 		$result = [0.00, 0.00, 0.00, 0.0, 0.0, '']; // Total, Used, Free, Used %, Free %, Text
 
@@ -3702,9 +3712,9 @@ class Monitoring extends eqLogic {
 			return $result;
 		}
 
-		$hdd_total = intval($hdd_data[0]);
-		$hdd_used = intval($hdd_data[1]);
-		$hdd_free = intval($hdd_data[2]);
+		$hdd_total = (int) $hdd_data[0];
+		$hdd_used = (int) $hdd_data[1];
+		$hdd_free = (int) $hdd_data[2];
 		if ($hdd_total != 0) {
 			$hdd_used_percent = round($hdd_used / $hdd_total * 100, 1);
 			$hdd_free_percent = round($hdd_free / $hdd_total * 100, 1);
@@ -3729,7 +3739,6 @@ class Monitoring extends eqLogic {
 	public function formatSize(int $size, string $start = 'o'): string {
 		$units = ['o', 'Ko', 'Mo', 'Go', 'To'];
 		$unitIndex = ($unitIndex = array_search($start, $units)) === false ? 0 : $unitIndex;
-		$size = intval($size);
 
 		while ($size >= 1024 && $unitIndex < count($units) - 1) {
 			$size /= 1024;
@@ -3738,10 +3747,13 @@ class Monitoring extends eqLogic {
 		return round($size, 2) . ' ' . $units[$unitIndex];
 	}
 
+	/**
+	 * @return array{float, string} fréquence en MHz, texte dans l'unité la plus lisible
+	 */
 	public function formatFreq(string $freq, string $start = 'MHz'): array {
 		$units = ['KHz', 'MHz', 'GHz'];
 		$unitIndex = ($unitIndex = array_search($start, $units)) === false ? 0 : $unitIndex;
-		$freq = floatval($freq);
+		$freq = (float) $freq;
 
 		if ($start == 'KHz') {
 			// Le résultat est toujours renvoyé en MHz
@@ -3759,18 +3771,21 @@ class Monitoring extends eqLogic {
 	}
 
 	public function formatTemp(string $temp): float {
-		$tempNum = floatval($temp);
+		$tempNum = (float) $temp;
 		if ($tempNum > 200) {
 			$tempNum = $tempNum / 1000;
 		}
 		return round($tempNum, 1, PHP_ROUND_HALF_UP);
 	}
 
+	/**
+	 * @return array{string, float} texte, durée en secondes
+	 */
 	public function formatUptime(string $uptime, string $type = 'uptime'): array {
 		if ($type == 'unix') {
-			$uptimeNum = round(microtime(true) - floatval($uptime), 3);
+			$uptimeNum = round(microtime(true) - (float) $uptime, 3);
 		} else {
-			$uptimeNum = round(floatval($uptime), 3);
+			$uptimeNum = round((float) $uptime, 3);
 		}
 		
 		$days = sprintf('%0.0f', floor($uptimeNum / 86400));
@@ -4409,6 +4424,7 @@ class Monitoring extends eqLogic {
 
 class MonitoringCmd extends cmd {
 	/* * *************************Attributs****************************** */
+	/** @var array<string, bool> options de widget lues par le Core */
 	public static $_widgetPossibility = ['custom' => false];
 
 	/* * *********************Méthode d'instance************************* */

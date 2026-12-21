@@ -139,11 +139,19 @@ final class FormatTest extends MonitoringTestCase {
     public function testSynologyVersion(): void {
         $this->assertSame('DSM 7.2-64570 Update 1 (DS-TEST)', $this->monitoring->getSynoVersion('productversion=7.2&buildnumber=64570&smallfixnumber=1', ' DS-TEST ', 'Équipement'));
         $this->assertSame('DSM 7.2-64570 (DS-TEST)', $this->monitoring->getSynoVersion('productversion=7.2&buildnumber=64570', 'DS-TEST', 'Équipement'));
+        $this->assertSame([], $this->logMessages('Monitoring', 'warning'));
+    }
+
+    public function testUnreadableSynologyVersionIsAWarning(): void {
+        $this->assertSame('DSM (DS-TEST)', $this->monitoring->getSynoVersion('', 'DS-TEST', 'Équipement'));
+        $this->assertSame(['[Équipement][DSM/SRM] Version :: KO'], $this->logMessages('Monitoring', 'warning'));
         $this->assertSame([], $this->logMessages('Monitoring', 'error'));
     }
 
-    public function testUnreadableSynologyVersion(): void {
-        $this->assertSame('DSM (DS-TEST)', $this->monitoring->getSynoVersion('', 'DS-TEST', 'Équipement'));
-        $this->assertSame(['[Équipement][DSM/SRM] Version :: KO'], $this->logMessages('Monitoring', 'error'));
+    public function testSynologyVersionFieldsMustBeText(): void {
+        // « clé[]=… » : parse_str donne un tableau, jamais affiché (ni « Array », ni avertissement PHP)
+        $this->assertSame('DSM (DS-TEST)', $this->monitoring->getSynoVersion('productversion[]=7.2&buildnumber=64570', 'DS-TEST', 'Équipement'));
+        $this->assertSame('DSM 7.2-64570 (DS-TEST)', $this->monitoring->getSynoVersion('productversion=7.2&buildnumber=64570&smallfixnumber[x]=1', 'DS-TEST', 'Équipement'));
+        $this->assertSame(['[Équipement][DSM/SRM] Version :: KO'], $this->logMessages('Monitoring', 'warning'));
     }
 }

@@ -1,2 +1,33 @@
 parameters:
+    # Niveau de l'analyse, aussi utilisé par la CI (checkPHPCompat.yml)
+    level: 6
     reportUnmatchedIgnoredErrors: true
+    ignoreErrors:
+        # Méthode que le Core déclare lui-même (eqLogic::toHtml()) : sa signature reste celle du Core
+        -
+            identifier: missingType.return
+            message: '#^Method Monitoring::toHtml\(\) has no return type specified\.$#'
+        -
+            identifier: missingType.parameter
+            message: '#^Method Monitoring::toHtml\(\) has parameter \$_version with no type specified\.$#'
+        # Commentaires de type du Core inexacts : cron::byClassAndFunction() accepte un tableau d'options (il le passe
+        # à json_encode) et renvoie un objet ou rien (d'où le test is_object), eqLogic::getCmd() renvoie null pour une
+        # commande absente, cmd::getLogicalId() et setLogicalId() manipulent une chaîne
+        -
+            identifier: argument.type
+            message: '#^Parameter \#3 \$_option of static method cron::byClassAndFunction\(\) expects string, array<string, int> given\.$#'
+        -
+            identifier: function.alreadyNarrowedType
+            message: '#^Call to function is_object\(\) with (object|cmd) will always evaluate to true\.$#'
+        -
+            identifier: argument.type
+            message: '#^Parameter \#1 \$_logicalId of method cmd::setLogicalId\(\) expects int, string given\.$#'
+        -
+            identifier: equal.alwaysFalse
+            message: '#^Loose comparison using == between int\|null and ''refresh'' will always evaluate to false\.$#'
+        # La classe de SSH Manager analysée est celle du dépôt voisin (2.0) ; la version installée sur une box peut être
+        # plus ancienne, d'où ce contrôle à l'exécution
+        -
+            identifier: smaller.alwaysFalse
+            message: '#^Comparison operation "<" between 2 and 2 is always false\.$#'
+            path: core/class/Monitoring.class.php

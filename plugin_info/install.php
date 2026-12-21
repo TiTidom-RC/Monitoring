@@ -18,7 +18,7 @@
 
 require_once __DIR__ . '/../../../core/php/core.inc.php';
 
-function Monitoring_install() {
+function Monitoring_install(): void {
     // Get Plugin Version from plugin_info/info.json
     $pluginVersion = Monitoring::getPluginVersion();
     config::save('pluginVersion', $pluginVersion, 'Monitoring');
@@ -28,7 +28,7 @@ function Monitoring_install() {
     config::save('pluginBranch', $pluginBranch, 'Monitoring');
 
     message::removeAll('Monitoring', 'install');
-    message::add('Monitoring', 'Installation du plugin Monitoring :: v' . $pluginVersion, null, 'install');
+    message::add('Monitoring', 'Installation du plugin Monitoring :: v' . $pluginVersion, '', 'install');
 
     $cron = cron::byClassAndFunction('Monitoring', 'pull');
     if (!is_object($cron)) {
@@ -65,7 +65,7 @@ function Monitoring_install() {
     }
 }
 
-function Monitoring_update() {
+function Monitoring_update(): void {
     $pluginVersion = Monitoring::getPluginVersion();
     config::save('pluginVersion', $pluginVersion, 'Monitoring');
 
@@ -128,6 +128,7 @@ function Monitoring_update() {
         config::save('configPullLocal', '0', 'Monitoring');
     }
 
+    /** @var Monitoring $Monitoring */
     foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
         // Délai ou nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde : retiré (sinon la
         // sauvegarde serait refusée)
@@ -234,9 +235,9 @@ function Monitoring_update() {
     }
 }
 
-function Monitoring_remove() {
+function Monitoring_remove(): void {
     foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
-        $cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => intval($Monitoring->getId())]);
+        $cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => (int) $Monitoring->getId()]);
         if (is_object($cron)) {
             $cron->remove();
         }

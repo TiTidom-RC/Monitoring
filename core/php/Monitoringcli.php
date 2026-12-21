@@ -88,7 +88,7 @@ switch ($argv[1]) {
 					try {
 						$_plugin = plugin::byId('sshmanager');
 					} catch (Exception $e) {
-						log::add($_logName, 'debug', '[DEP-INSTALL] Attente (' . strval($num) . ') :: ' . Monitoring::maskSecrets($e->getMessage()));
+						log::add($_logName, 'debug', '[DEP-INSTALL] Attente (' . $num . ') :: ' . Monitoring::maskSecrets($e->getMessage()));
 						sleep(1);
 					}
 				}
