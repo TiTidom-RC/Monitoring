@@ -107,7 +107,7 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
                         <span style="margin-left:10px;"><?php echo sprintf(__('Installé depuis : %s (%s)', __FILE__), htmlspecialchars($_sourceName($_sshmState['source'])), htmlspecialchars((string) $_sshmState['channel'])) ?></span>
                     <?php } ?>
                     <?php if ($_sshmButton !== null && !$_sshmNeedsChannel) { ?>
-                        <button type="button" class="btn btn-success btn-xs" id="btn_installSSHM" style="margin-left:10px;"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></button>
+                        <a class="btn btn-success btn-xs" id="btn_installSSHM" style="margin-left:10px;"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></a>
                     <?php } ?>
                 </div>
             </div>
@@ -131,7 +131,7 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
                         <?php } ?>
                     </div>
                     <div class="col-md-3">
-                        <button type="button" class="btn btn-success btn-sm" id="btn_installSSHM"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></button>
+                        <a class="btn btn-success btn-sm" id="btn_installSSHM"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></a>
                     </div>
                 <?php } else { ?>
                     <div class="col-md-6">
@@ -212,14 +212,17 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
     const channel = document.getElementById('in_sshmChannel')
     const label = button.innerHTML
     // Branche GitHub à saisir : bouton inactif tant que le champ est vide
-    const refreshButton = () => { button.disabled = channel !== null && channel.value.trim() === '' }
+    const refreshButton = () => button.classList.toggle('disabled', channel !== null && channel.value.trim() === '')
     channel?.addEventListener('input', refreshButton)
     refreshButton()
 
     // fetch() volontaire : domUtils.ajax relance la requête sur une erreur HTTP (installation lancée plusieurs fois)
     // et n'appelle pas error (bouton bloqué)
     button.addEventListener('click', () => {
-        button.disabled = true
+        if (button.classList.contains('disabled')) {
+            return
+        }
+        button.classList.add('disabled')
         button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> {{En cours...}}'
         const done = (message, level) => {
             button.innerHTML = label
