@@ -2550,6 +2550,44 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
+	 * Retire de l'envoi les commandes des valeurs non relevées : elles gardent leur dernière valeur, et leur date de
+	 * collecte n'avance plus. Au changement d'état, une seule ligne : avertissement quand une valeur relevée au relevé
+	 * précédent ne l'est plus, information quand elle revient ; rien d'autre qu'une ligne de debug pour une valeur qui
+	 * n'a pas été relevée avant (aucune source, comme la température d'une machine virtuelle). État gardé dans le cache
+	 * de l'équipement.
+	 *
+	 * @param array<string, mixed> $dataresult valeurs à envoyer, par commande
+	 * @param array<string, int> $stats précision des statistiques, par commande
+	 * @param array<string, array{bool, list<string>}> $groups valeur relevée ou non et ses commandes, par nom de valeur
+	 */
+	private function publishOnlyRead(array &$dataresult, array &$stats, array $groups, string $equipement): void {
+		$states = $this->getCache('readStates', []);
+		if (!is_array($states)) {
+			$states = [];
+		}
+		foreach ($groups as $label => [$read, $keys]) {
+			$previous = $states[$label] ?? null;
+			if ($read) {
+				if ($previous === false) {
+					log::add('Monitoring', 'info', '[' . $equipement . '][VALUES] ' . $label . ' : valeur de nouveau relevée');
+				}
+				$states[$label] = true;
+				continue;
+			}
+			foreach ($keys as $key) {
+				unset($dataresult[$key], $stats[$key]);
+			}
+			if ($previous === true) {
+				log::add('Monitoring', 'warning', '[' . $equipement . '][VALUES] ' . $label . ' : pas de valeur à ce relevé, la dernière valeur est gardée');
+			} else {
+				log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] ' . $label . ' : pas de valeur, commandes non mises à jour');
+			}
+			$states[$label] = false;
+		}
+		$this->setCache('readStates', $states);
+	}
+
+	/**
 	 * Température relevée plausible, de -40 à 150 °C une fois convertie (formatTemp) : une lecture aberrante, comme
 	 * -263200 renvoyé par moments par la zone ACPI de certains BIOS, est écartée (journalisée en debug) et la source
 	 * suivante est essayée.
@@ -3372,45 +3410,57 @@ class Monitoring extends eqLogic {
 		return 30;
 	}
 
+	/**
+	 * Commande locale, avec le même résultat qu'une commande distante (execSSH) : sortie standard complète, sans espaces
+	 * au début ni à la fin ; un code de retour non nul ne vide pas la sortie (noté en debug, comme la sortie d'erreur).
+	 * Délai (Timeout SRV) sur toute la commande, quelle que soit sa forme (cd …&&, if, ;) : « timeout sh -c » arrête
+	 * tout son groupe de processus ; délai dépassé : valeur vide et avertissement.
+	 */
 	public function execSRV(string $cmd_srv = '', string $cmdName_srv = '', bool $timeout_srv = true, float $cmd_delay = 0.0): string {
-		$conf_timeoutSrv = $this->localTimeout();
-		$cmdResult_srv = '';
-		
-		$_cmd = trim($cmd_srv);
-
+		$cmd = trim($cmd_srv);
+		$timeout = $timeout_srv ? $this->localTimeout() : 0;
+		$shellCmd = $timeout > 0 ? 'timeout -k 5 ' . $timeout . ' sh -c ' . escapeshellarg($cmd) : $cmd;
+		$prefix = '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv;
+		$result = '';
 		try {
-			
-			if ($timeout_srv && $conf_timeoutSrv > 0 && !preg_match('/^[^|]*(;|^\b(timeout)\b)/', $_cmd)) {
-				if (preg_match('/LC_ALL=C/', $_cmd)) {
-					$_cmd = preg_replace('/LC_ALL=C/', 'LC_ALL=C timeout ' . $conf_timeoutSrv, $_cmd, 1);
+			$errorFile = tmpfile();
+			$process = proc_open($shellCmd, [1 => ['pipe', 'w'], 2 => $errorFile], $pipes);
+			if (!is_resource($process)) {
+				throw new Exception('proc_open impossible');
+			}
+			$output = (string) stream_get_contents($pipes[1]);
+			fclose($pipes[1]);
+			$returnCode = proc_close($process);
+			rewind($errorFile);
+			$errorOutput = trim((string) stream_get_contents($errorFile));
+			fclose($errorFile);
+
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $shellCmd)));
+			if ($timeout > 0 && ($returnCode === 124 || $returnCode === 137)) {
+				log::add('Monitoring', 'warning', $prefix . ' :: délai de ' . $timeout . ' s dépassé, commande arrêtée');
+			} else {
+				$result = trim($output);
+				if ($returnCode !== 0) {
+					log::add('Monitoring', 'debug', $prefix . ' :: code de retour ' . $returnCode);
 				}
-				else {
-					$_cmd = 'timeout ' . $conf_timeoutSrv . ' ' . $_cmd;
+				if ($result !== '') {
+					log::add('Monitoring', 'debug', $prefix . ' Result :: ' . self::maskSecrets($result));
 				}
 			}
-	
-			$cmdResult_srv = exec($_cmd, $output_srv, $returnCode_srv);
-			if ($returnCode_srv !== 0) {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $_cmd)));
-				log::add('Monitoring', 'error', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' ReturnCode :: ' . $returnCode_srv);
-				$cmdResult_srv = '';
-			}
-			$cmdResult_srv = trim((string) $cmdResult_srv);
-			if ($cmdResult_srv !== '') {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $_cmd)));
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Result :: ' . self::maskSecrets($cmdResult_srv));
+			if ($errorOutput !== '') {
+				log::add('Monitoring', 'debug', $prefix . ' Stderr :: ' . self::maskSecrets(str_replace(["\r\n", "\n"], '\\n', $errorOutput)));
 			}
 
-		// Temporisation entre les commandes pour éviter la surcharge CPU
-		if ($cmd_delay > 0.0) {
-			usleep((int) ($cmd_delay * 1000000)); // Conversion en microsecondes
+			// Temporisation entre les commandes pour éviter la surcharge CPU
+			if ($cmd_delay > 0.0) {
+				usleep((int) ($cmd_delay * 1000000));
+			}
+		} catch (\Throwable $e) {
+			$result = '';
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $shellCmd)));
+			log::add('Monitoring', 'error', $prefix . ' Exception :: ' . self::maskSecrets($e->getMessage()));
 		}
-		
-	} catch (Exception $e) {
-		$cmdResult_srv = '';
-		log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $_cmd)));
-		log::add('Monitoring', 'error', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Exception :: ' . self::maskSecrets($e->getMessage()));		}
-		return $cmdResult_srv;
+		return $result;
 	}
 
 	public function execSSH(?string $hostId, string $cmd_ssh = '', string $cmdName_ssh = '', float $cmd_delay = 0.0, bool $placeholders = false): string {
@@ -4163,6 +4213,11 @@ class Monitoring extends eqLogic {
 						log::add('Monitoring', 'debug', '['. $equipement .'] General DistriName :: ' . $distri_name);
 					}
 	
+					// Valeurs du CPU relevées ou non, avant leur mise en forme (formatCPU les remplace)
+					$cpuNbRead = (string) $cpu_nb !== '';
+					$cpuFreqRead = (string) $cpu_freq !== '';
+					$cpuTempRead = (string) $cpu_temp !== '';
+
 					// Uptime (New)
 					if ($archKey == 'FreeBSD') {
 						[$uptime, $uptime_sec] = $this->formatUptime($uptime_value, 'unix');
@@ -4284,6 +4339,48 @@ class Monitoring extends eqLogic {
 							'asus_clients_wired' => $asus_clients_wired,
 							'asus_wan0_ip' => $asus_wan0_ip_value ?? ''
 						]);
+					}
+
+					// Valeurs non relevées (commande en échec, délai dépassé, aucune source) : non publiées, la dernière valeur
+					// reste (publishOnlyRead)
+					$readGroups = [
+						'Uptime' => [(string) $uptime_value !== '', ['uptime', 'uptime_sec']],
+						'Charge' => [(string) $load_avg_value !== '', ['load_avg', 'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn']],
+						'Mémoire' => [(string) $memory_value !== '', ['memory', 'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_available', 'memory_free_percent', 'memory_used_percent', 'memory_available_percent']],
+						'Swap' => [(string) $swap_value !== '', ['swap', 'swap_free_percent', 'swap_used_percent', 'swap_total', 'swap_used', 'swap_free']],
+						'Réseau' => [(string) $network_value !== '', ['network', 'network_infos', 'network_tx', 'network_rx', 'network_name', 'network_ip']],
+						'Disque' => [(string) $hdd_value !== '', ['hdd', 'hdd_total', 'hdd_used', 'hdd_free', 'hdd_used_percent', 'hdd_free_percent']],
+						'Nombre de CPU' => [$cpuNbRead, ['cpu_nb', 'cpu']],
+						'Fréquence CPU' => [$cpuFreqRead, ['cpu_freq']],
+						'Température CPU' => [$cpuTempRead, ['cpu_temp']],
+					];
+					foreach (['perso1' => $perso1, 'perso2' => $perso2, 'perso3' => $perso3, 'perso4' => $perso4] as $persoKey => $persoValue) {
+						$readGroups[ucfirst($persoKey)] = [(string) $persoValue !== '', [$persoKey]];
+					}
+					foreach ($multi_if_values as $if_safe => $if_data) {
+						$readGroups['Réseau ' . $cartesreseau_multi[$if_safe]] = [(string) $if_data['network_value'] !== '', ['network_' . $if_safe, 'network_infos_' . $if_safe, 'network_tx_' . $if_safe, 'network_rx_' . $if_safe, 'network_name_' . $if_safe, 'network_ip_' . $if_safe]];
+					}
+					if ($isSynology) {
+						foreach (self::SYNO_VOLUMES as $volume => [$configKey, , $formatName]) {
+							if ($this->getConfiguration($configKey) == '1') {
+								$prefix = 'syno_' . $volume;
+								$readGroups[$formatName] = [($synoHddValues[$volume] ?? '') !== '', [$prefix, $prefix . '_total', $prefix . '_used', $prefix . '_free', $prefix . '_used_percent', $prefix . '_free_percent']];
+							}
+						}
+					}
+					if ($isAsusWRT) {
+						$readGroups['AsusWRT Firmware'] = [(string) $asus_fw_check_value !== '', ['asus_fw_check']];
+						$readGroups['AsusWRT Clients'] = [(string) $asus_clients_value !== '', ['asus_clients', 'asus_clients_total', 'asus_clients_wifi24', 'asus_clients_wifi5', 'asus_clients_wired']];
+						$readGroups['AsusWRT WiFi 2.4GHz'] = [(string) $asus_wifi2g_temp_value !== '', ['asus_wifi2g_temp']];
+						$readGroups['AsusWRT WiFi 5GHz'] = [(string) $asus_wifi5g_temp_value !== '', ['asus_wifi5g_temp']];
+						$readGroups['AsusWRT WAN IP'] = [(string) $asus_wan0_ip_value !== '', ['asus_wan0_ip']];
+					}
+					$this->publishOnlyRead($dataresult, $dataresult_stats, $readGroups, $equipement);
+
+					// Pas de swap (total 0) : un pourcentage n'a pas de sens, il n'est pas publié
+					if (isset($dataresult['swap_total']) && $dataresult['swap_total'] == 0) {
+						unset($dataresult['swap_free_percent'], $dataresult['swap_used_percent'], $dataresult_stats['swap_free_percent']);
+						log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] Swap : pas de swap, pourcentages non publiés');
 					}
 
 					// TODO: Évaluer la migration vers checkAndUpdateCmd() ici.

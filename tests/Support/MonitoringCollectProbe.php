@@ -51,6 +51,23 @@ final class MonitoringCollectProbe extends \Monitoring {
         $this->values[(string) $_logicalId] = $_value;
         return true;
     }
+
+    /** @var array<string, mixed> cache de l'équipement, gardé d'un relevé à l'autre (le faux Core n'en a pas) */
+    public array $cache = [];
+
+    /**
+     * eqLogic::getCache du Core : valeur gardée par setCache, ou la valeur par défaut.
+     */
+    public function getCache($_key = '', $_default = '') {
+        return $this->cache[$_key] ?? $_default;
+    }
+
+    /**
+     * eqLogic::setCache du Core.
+     */
+    public function setCache($_key, $_value = null) {
+        $this->cache[$_key] = $_value;
+    }
 }
 
 /**

@@ -1,0 +1,88 @@
+<?php
+
+namespace Monitoring\Tests\Unit;
+
+use Monitoring\Tests\Support\MonitoringCollectProbe;
+use Monitoring\Tests\Support\MonitoringTestCase;
+
+/**
+ * Valeur non relevée (getInformations) : ses commandes ne sont pas mises à jour (la dernière valeur reste, jamais un 0) ;
+ * un avertissement quand une valeur relevée au relevé précédent ne l'est plus, une information à son retour, rien de
+ * plus à chaque relevé, et rien pour une valeur qui n'a jamais été relevée. Pas de swap : pas de pourcentage.
+ */
+final class UnreadValueTest extends MonitoringTestCase {
+    private MonitoringCollectProbe $probe;
+    /** @var array<string, string> réponses du scénario Linux distant de tests/Fixtures/collect.json */
+    private array $outputs = [];
+
+    protected function setUp(): void {
+        parent::setUp();
+        $scenario = json_decode((string) file_get_contents(dirname(__DIR__) . '/Fixtures/collect.json'), true)['linux-distant'];
+        $host = new \sshmanager();
+        $host->setName('Hôte SSH');
+        $host->setEqType_name('sshmanager');
+        $host->setIsEnable(1);
+        $host->save();
+        $this->probe = new MonitoringCollectProbe();
+        $this->probe->setName('Équipement');
+        $this->probe->setEqType_name('Monitoring');
+        $this->probe->setIsEnable(1);
+        foreach ($scenario['configuration'] + ['SSHHostId' => (string) $host->getId()] as $key => $value) {
+            $this->probe->setConfiguration($key, $value);
+        }
+        $this->probe->save();
+        $this->outputs = $scenario['outputs'];
+    }
+
+    /**
+     * Un relevé avec les réponses données (réponses du scénario, modifiées) ; valeurs envoyées par ce relevé.
+     *
+     * @param array<string, string> $changes
+     * @return array<string, mixed>
+     */
+    private function collect(array $changes = []): array {
+        $this->probe->outputs = $changes + $this->outputs;
+        $this->probe->values = [];
+        $this->probe->getInformations();
+        return $this->probe->values;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function stateLogs(): array {
+        return array_merge($this->logMessagesContaining('[VALUES]', 'Monitoring', 'warning'), $this->logMessagesContaining('[VALUES]', 'Monitoring', 'info'));
+    }
+
+    public function testUnreadValueIsNotPublishedAndSignaledOnceOnEachChange(): void {
+        $this->assertArrayHasKey('memory_available_percent', $this->collect());
+
+        $values = $this->collect(['Memory' => '']);
+        $this->assertArrayNotHasKey('memory_available_percent', $values);
+        $this->assertArrayNotHasKey('memory', $values);
+        $this->assertArrayHasKey('hdd_free_percent', $values, 'les autres valeurs sont publiées');
+        $this->collect(['Memory' => '']);
+        $this->assertSame(['[Équipement][VALUES] Mémoire : pas de valeur à ce relevé, la dernière valeur est gardée'], $this->stateLogs());
+
+        $this->assertArrayHasKey('memory_available_percent', $this->collect());
+        $this->assertSame([
+            '[Équipement][VALUES] Mémoire : pas de valeur à ce relevé, la dernière valeur est gardée',
+            '[Équipement][VALUES] Mémoire : valeur de nouveau relevée',
+        ], $this->stateLogs());
+    }
+
+    public function testValueNeverReadIsNotSignaled(): void {
+        // Comme la température d'une machine virtuelle : aucune source, à chaque relevé
+        $this->collect(['CPUTemp-1' => '']);
+        $values = $this->collect(['CPUTemp-1' => '']);
+        $this->assertArrayNotHasKey('cpu_temp', $values);
+        $this->assertSame([], $this->stateLogs());
+    }
+
+    public function testNoSwapPublishesNoPercentage(): void {
+        $values = $this->collect(['Swap' => '0 0 0']);
+        $this->assertSame(0.0, $values['swap_total']);
+        $this->assertArrayNotHasKey('swap_free_percent', $values);
+        $this->assertArrayNotHasKey('swap_used_percent', $values);
+    }
+}
