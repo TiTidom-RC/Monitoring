@@ -13,6 +13,7 @@ abstract class MonitoringTestCase extends SshManagerTestCase {
         parent::setUp();
         MonitoringProbe::reset();
         \plugin::reset();
+        \message::$messages = [];
     }
 
     /**

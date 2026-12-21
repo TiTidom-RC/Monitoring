@@ -28,7 +28,7 @@ function Monitoring_install(): void {
     config::save('pluginBranch', $pluginBranch, 'Monitoring');
 
     message::removeAll('Monitoring', 'install');
-    message::add('Monitoring', sprintf(__('Installation du plugin Monitoring :: v%s', __FILE__), $pluginVersion), '', 'install');
+    message::add('Monitoring', sprintf(__('Activation du plugin Monitoring (version %s)', __FILE__), $pluginVersion), '', 'install');
 
     $cron = cron::byClassAndFunction('Monitoring', 'pull');
     if (!is_object($cron)) {
@@ -74,8 +74,8 @@ function Monitoring_update(): void {
     config::save('pluginBranch', $pluginBranch, 'Monitoring');
 
     if (config::byKey('disableUpdateMsg', 'Monitoring', '0') == '0') {
-        message::removeAll('Monitoring');
-        message::add('Monitoring', sprintf(__('Mise à jour du plugin Monitoring :: v%s', __FILE__), $pluginVersion), 'update');
+        message::removeAll('Monitoring', 'update');
+        message::add('Monitoring', sprintf(__('Mise à jour du plugin Monitoring (version %s)', __FILE__), $pluginVersion), '', 'update');
     }
 
     // Check Cron(s)
@@ -192,6 +192,9 @@ function Monitoring_update(): void {
 
     // Équipement distant actif sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis la
     // configuration du plugin, jamais automatiquement
+    // Seul l'ancien message « SSH Manager 2.0 minimum est nécessaire » (identifiant sshManager) est retiré, puis remis
+    // s'il manque encore
+    message::removeAll('Monitoring', 'sshManager');
     $sshManagerMissing = Monitoring::sshManagerMissing();
     if ($hasRemote && $sshManagerMissing !== null) {
         log::add('Monitoring', 'warning', '[UPDATE] Remote equipment found: ' . $sshManagerMissing . ' (install it from the plugin configuration)');

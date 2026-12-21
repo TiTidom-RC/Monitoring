@@ -298,6 +298,8 @@ class Monitoring extends eqLogic {
 			}
 			log::add(__CLASS__, 'info', '[SSHMANAGER] SSH Manager enabled');
 		}
+		// Message « SSH Manager 2.0 minimum est nécessaire » de la mise à jour : plus d'objet
+		message::removeAll(__CLASS__, 'sshManager');
 		return sprintf(__('SSH Manager %s est installé et activé', __FILE__), $state['version']);
 	}
 

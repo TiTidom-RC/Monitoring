@@ -6,6 +6,28 @@
  */
 
 /**
+ * message : centre de messages (message::add, message::removeAll), remis à zéro entre deux tests.
+ */
+class message {
+    /** @var list<array{plugin: string, message: string, logicalId: string}> */
+    public static array $messages = [];
+
+    public static function add($_type, $_message, $_action = '', $_logicalId = '', $_writeMessage = true, $_channel = null) {
+        self::$messages[] = ['plugin' => $_type, 'message' => $_message, 'logicalId' => (string) $_logicalId];
+    }
+
+    /**
+     * message::removeAll : messages d'un plugin retirés, tous ou ceux d'un identifiant logique.
+     */
+    public static function removeAll($_plugin = '', $_logicalId = '', $_search = false) {
+        self::$messages = array_values(array_filter(self::$messages, fn (array $message) => !(
+            ($_plugin === '' || $message['plugin'] === $_plugin) && ($_logicalId === '' || $message['logicalId'] === $_logicalId)
+        )));
+        return true;
+    }
+}
+
+/**
  * plugin : byId, isActive et setIsEnable, pour SSH Manager (Monitoring::sshManagerMissing, installSSHManager). Par
  * défaut, SSH Manager est installé et activé ; les tests de l'installation changent cet état (reset entre deux tests).
  */

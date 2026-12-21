@@ -204,6 +204,14 @@ final class SshManagerInstallTest extends MonitoringTestCase {
         \Monitoring::installSSHManager('beta');
     }
 
+    public function testSuccessRemovesOnlyTheSshManagerMessage(): void {
+        \message::add('Monitoring', 'SSH Manager 2.0 minimum est nécessaire', '', 'sshManager');
+        \message::add('Monitoring', 'Erreur du log', '', '');
+        $this->sshManager('2.0.0', false);
+        \Monitoring::installSSHManager('');
+        $this->assertSame(['Erreur du log'], array_column(\message::$messages, 'message'));
+    }
+
     public function testUpToDateButDisabledIsOnlyEnabled(): void {
         $this->sshManager('2.0.0', false);
         $this->downloadGives('2.0.1');
