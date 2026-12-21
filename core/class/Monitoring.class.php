@@ -394,1806 +394,225 @@ class Monitoring extends eqLogic {
 
 	}
 
-	public function postSave(): void {
-		$orderCmd = 1;
-
-		$MonitoringCmd = $this->getCmd(null, 'refresh');
-        if (!is_object($MonitoringCmd)) {
-            $MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Rafraichir', __FILE__));
-            $MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('refresh');
-            $MonitoringCmd->setType('action');
-            $MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-            $MonitoringCmd->save();
-        } else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cnx_ssh');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('SSH Status', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cnx_ssh');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cron_status');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Cron Status', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cron_status');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('binary');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setIsHistorized(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		// Initialisation de la valeur de la commande cron_status
-		if (is_object($MonitoringCmd) && $MonitoringCmd->execCmd() === '') {
-			// log::add('Monitoring', 'debug',  '[' . $this->getName() .'][PostSave] Cron Status Value :: Empty');
-			$this->checkAndUpdateCmd($MonitoringCmd->getLogicalId(), '1');
-		}
-
-		$cron_status_cmd = $MonitoringCmd->getId();
-
-		$MonitoringCmd = $this->getCmd(null, 'cron_on');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Cron On', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cron_on');
-			$MonitoringCmd->setType('action');
-			$MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setValue($cron_status_cmd);
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setTemplate('dashboard', 'core::toggle');
-            $MonitoringCmd->setTemplate('mobile', 'core::toggle');
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cron_off');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Cron Off', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cron_off');
-			$MonitoringCmd->setType('action');
-			$MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setValue($cron_status_cmd);
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setTemplate('dashboard', 'core::toggle');
-			$MonitoringCmd->setTemplate('mobile', 'core::toggle');
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-		
-		$MonitoringCmd = $this->getCmd(null, 'reboot');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Reboot', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('reboot');
-			$MonitoringCmd->setType('action');
-			$MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'poweroff');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('PowerOff', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('poweroff');
-			$MonitoringCmd->setType('action');
-			$MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'distri_name');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Distribution', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('distri_name');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fab fa-linux"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'os_version');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Version OS', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('os_version');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'uptime');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Uptime', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('uptime');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-hourglass-half"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'uptime_sec');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Uptime (Sec)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('uptime_sec');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('sec');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'load_avg');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Charge Système', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('load_avg');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-chart-line"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'load_avg_1mn');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Charge Système 1 min', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('load_avg_1mn');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'load_avg_5mn');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Charge Système 5 min', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('load_avg_5mn');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-		$MonitoringCmd = $this->getCmd(null, 'load_avg_15mn');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Charge Système 15 min', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('load_avg_15mn');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-database"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_total');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Totale', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_total');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_used');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Utilisée', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_used');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_free');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Libre', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_free');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_buffcache');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire BuffCache', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_buffcache');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_shared');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Partagée', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_shared');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_available');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Disponible', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_available');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_used_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Utilisée (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_used_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_free_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Libre (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_free_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-		
-		$MonitoringCmd = $this->getCmd(null, 'memory_available_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Disponible (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_available_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-layer-group"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_total');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Total', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_total');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_used');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Utilisé', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_used');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_free');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Libre', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_free');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_used_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Utilisé (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_used_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_free_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Libre (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_free_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Réseau (TX-RX)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			// $MonitoringCmd->setDisplay('icon', '<i class="fas fa-network-wired"></i>');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-exchange-alt"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_infos');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Infos Réseau', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_infos');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-ethernet"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_tx');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Réseau (TX)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_tx');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_rx');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Réseau (RX)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_rx');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_name');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Carte Réseau', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_name');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_ip');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Adresse IP', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_ip');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-hdd"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_total');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Total', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_total');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_used');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Utilisé', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_used');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_free');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Libre', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_free');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_used_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Utilisé (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_used_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_free_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Libre (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_free_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
+	/**
+	 * Commandes de l'équipement, dans leur ordre d'affichage, selon sa configuration (volumes Synology activés,
+	 * AsusWRT, cartes réseau supplémentaires) : réglages par identifiant logique. Par défaut, une commande est une info
+	 * numérique, masquée, avec un retour à la ligne avant et après. value : commande info liée (identifiant logique) ;
+	 * template : modèle du dashboard et du mobile ; historized : historisation imposée à la création.
+	 *
+	 * @return array<string, array{name: string, type?: string, subType?: string, unit?: string, visible?: bool, icon?: string, returnLine?: bool, iconAndName?: bool, template?: string, value?: string, historized?: bool}>
+	 */
+	private function commandDefinitions(): array {
+		$commands = [
+			'refresh' => ['name' => __('Rafraichir', __FILE__), 'type' => 'action', 'subType' => 'other', 'visible' => true, 'returnLine' => false],
+			'cnx_ssh' => ['name' => __('SSH Status', __FILE__), 'subType' => 'string', 'visible' => true],
+			'cron_status' => ['name' => __('Cron Status', __FILE__), 'subType' => 'binary', 'visible' => true, 'returnLine' => false, 'historized' => false],
+			'cron_on' => ['name' => __('Cron On', __FILE__), 'type' => 'action', 'subType' => 'other', 'returnLine' => false, 'template' => 'core::toggle', 'value' => 'cron_status'],
+			'cron_off' => ['name' => __('Cron Off', __FILE__), 'type' => 'action', 'subType' => 'other', 'returnLine' => false, 'template' => 'core::toggle', 'value' => 'cron_status'],
+			'reboot' => ['name' => __('Reboot', __FILE__), 'type' => 'action', 'subType' => 'other', 'visible' => true, 'returnLine' => false],
+			'poweroff' => ['name' => __('PowerOff', __FILE__), 'type' => 'action', 'subType' => 'other', 'visible' => true, 'returnLine' => false],
+			'distri_name' => ['name' => __('Distribution', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fab fa-linux"></i>'],
+			'os_version' => ['name' => __('Version OS', __FILE__), 'subType' => 'string'],
+			'uptime' => ['name' => __('Uptime', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-hourglass-half"></i>'],
+			'uptime_sec' => ['name' => __('Uptime (Sec)', __FILE__), 'unit' => 'sec'],
+			'load_avg' => ['name' => __('Charge Système', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-chart-line"></i>'],
+			'load_avg_1mn' => ['name' => __('Charge Système 1 min', __FILE__)],
+			'load_avg_5mn' => ['name' => __('Charge Système 5 min', __FILE__)],
+			'load_avg_15mn' => ['name' => __('Charge Système 15 min', __FILE__)],
+			'memory' => ['name' => __('Mémoire', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-database"></i>'],
+			'memory_total' => ['name' => __('Mémoire Totale', __FILE__), 'unit' => 'Mo'],
+			'memory_used' => ['name' => __('Mémoire Utilisée', __FILE__), 'unit' => 'Mo'],
+			'memory_free' => ['name' => __('Mémoire Libre', __FILE__), 'unit' => 'Mo'],
+			'memory_buffcache' => ['name' => __('Mémoire BuffCache', __FILE__), 'unit' => 'Mo'],
+			'memory_shared' => ['name' => __('Mémoire Partagée', __FILE__), 'unit' => 'Mo'],
+			'memory_available' => ['name' => __('Mémoire Disponible', __FILE__), 'unit' => 'Mo'],
+			'memory_used_percent' => ['name' => __('Mémoire Utilisée (Pourcent)', __FILE__), 'unit' => '%'],
+			'memory_free_percent' => ['name' => __('Mémoire Libre (Pourcent)', __FILE__), 'unit' => '%'],
+			'memory_available_percent' => ['name' => __('Mémoire Disponible (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+			'swap' => ['name' => __('Swap', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-layer-group"></i>'],
+			'swap_total' => ['name' => __('Swap Total', __FILE__), 'unit' => 'Mo'],
+			'swap_used' => ['name' => __('Swap Utilisé', __FILE__), 'unit' => 'Mo'],
+			'swap_free' => ['name' => __('Swap Libre', __FILE__), 'unit' => 'Mo'],
+			'swap_used_percent' => ['name' => __('Swap Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+			'swap_free_percent' => ['name' => __('Swap Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+			'network' => ['name' => __('Réseau (TX-RX)', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-exchange-alt"></i>'],
+			'network_infos' => ['name' => __('Infos Réseau', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-ethernet"></i>'],
+			'network_tx' => ['name' => __('Réseau (TX)', __FILE__), 'unit' => 'Mo'],
+			'network_rx' => ['name' => __('Réseau (RX)', __FILE__), 'unit' => 'Mo'],
+			'network_name' => ['name' => __('Carte Réseau', __FILE__), 'subType' => 'string', 'visible' => true],
+			'network_ip' => ['name' => __('Adresse IP', __FILE__), 'subType' => 'string', 'visible' => true],
+			'hdd' => ['name' => __('Espace Disque', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-hdd"></i>'],
+			'hdd_total' => ['name' => __('Espace Disque Total', __FILE__), 'unit' => 'Mo'],
+			'hdd_used' => ['name' => __('Espace Disque Utilisé', __FILE__), 'unit' => 'Mo'],
+			'hdd_free' => ['name' => __('Espace Disque Libre', __FILE__), 'unit' => 'Mo'],
+			'hdd_used_percent' => ['name' => __('Espace Disque Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+			'hdd_free_percent' => ['name' => __('Espace Disque Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+		];
 
 		if ($this->getConfiguration('synology') == '1') {
-			// Synology volume 2
-			if ($this->getConfiguration('synologyv2') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="far fa-hdd"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-			}
-
-			// Synology volume 3
-			if ($this->getConfiguration('synologyv3') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="far fa-hdd"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-			}
-			
-			// Synology volume 4
-			if ($this->getConfiguration('synologyv4') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="far fa-hdd"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-			}
-
-			// Synology volume USB
-			if ($this->getConfiguration('synologyusb') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="fab fa-usb"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-			}
-
-			// Synology volume eSATA
-			if ($this->getConfiguration('synologyesata') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="fab fa-usb"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
+			// Volumes Synology activés, chacun par sa case de la configuration
+			$volumes = [
+				'synologyv2' => [
+					'syno_hddv2' => ['name' => __('Syno Volume 2', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="far fa-hdd"></i>'],
+					'syno_hddv2_total' => ['name' => __('Syno Volume 2 Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv2_used' => ['name' => __('Syno Volume 2 Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv2_free' => ['name' => __('Syno Volume 2 Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv2_used_percent' => ['name' => __('Syno Volume 2 Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddv2_free_percent' => ['name' => __('Syno Volume 2 Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+				'synologyv3' => [
+					'syno_hddv3' => ['name' => __('Syno Volume 3', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="far fa-hdd"></i>'],
+					'syno_hddv3_total' => ['name' => __('Syno Volume 3 Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv3_used' => ['name' => __('Syno Volume 3 Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv3_free' => ['name' => __('Syno Volume 3 Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv3_used_percent' => ['name' => __('Syno Volume 3 Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddv3_free_percent' => ['name' => __('Syno Volume 3 Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+				'synologyv4' => [
+					'syno_hddv4' => ['name' => __('Syno Volume 4', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="far fa-hdd"></i>'],
+					'syno_hddv4_total' => ['name' => __('Syno Volume 4 Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv4_used' => ['name' => __('Syno Volume 4 Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv4_free' => ['name' => __('Syno Volume 4 Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv4_used_percent' => ['name' => __('Syno Volume 4 Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddv4_free_percent' => ['name' => __('Syno Volume 4 Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+				'synologyusb' => [
+					'syno_hddusb' => ['name' => __('Syno Volume USB', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fab fa-usb"></i>'],
+					'syno_hddusb_total' => ['name' => __('Syno Volume USB Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddusb_used' => ['name' => __('Syno Volume USB Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddusb_free' => ['name' => __('Syno Volume USB Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddusb_used_percent' => ['name' => __('Syno Volume USB Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddusb_free_percent' => ['name' => __('Syno Volume USB Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+				'synologyesata' => [
+					'syno_hddesata' => ['name' => __('Syno Volume eSATA', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fab fa-usb"></i>'],
+					'syno_hddesata_total' => ['name' => __('Syno Volume eSATA Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddesata_used' => ['name' => __('Syno Volume eSATA Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddesata_free' => ['name' => __('Syno Volume eSATA Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddesata_used_percent' => ['name' => __('Syno Volume eSATA Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddesata_free_percent' => ['name' => __('Syno Volume eSATA Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+			];
+			foreach ($volumes as $configKey => $volumeCommands) {
+				if ($this->getConfiguration($configKey) == '1') {
+					$commands += $volumeCommands;
 				}
 			}
 		}
 
-		if ($this->getconfiguration('asuswrt') == '1') {
-			$MonitoringCmd = $this->getCmd(null, 'asus_fw_check');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Firmware Check', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_fw_check');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('binary');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-bell"></i>');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Clients', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('string');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-			
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients_total');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Nb Clients Total', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients_total');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients_wifi24');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Nb Clients WiFi 2.4GHz', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients_wifi24');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients_wifi5');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Nb Clients WiFi 5GHz', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients_wifi5');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients_wired');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Nb Clients RJ45', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients_wired');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_wan0_ip');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('IP Internet', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_wan0_ip');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('string');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-globe"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_wifi_temp');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Températures WiFi', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_wifi_temp');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('string');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-temperature-high"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_wifi2g_temp');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Température WiFi 2.4GHz', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_wifi2g_temp');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-temperature-low"></i>');
-				$MonitoringCmd->setUnite('°C');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_wifi5g_temp');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Température WiFi 5GHz', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_wifi5g_temp');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-temperature-low"></i>');
-				$MonitoringCmd->setUnite('°C');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
+		if ($this->getConfiguration('asuswrt') == '1') {
+			$commands += [
+				'asus_fw_check' => ['name' => __('Firmware Check', __FILE__), 'subType' => 'binary', 'visible' => true, 'icon' => '<i class="fas fa-bell"></i>', 'returnLine' => false, 'iconAndName' => true],
+				'asus_clients' => ['name' => __('Clients', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-users"></i>'],
+				'asus_clients_total' => ['name' => __('Nb Clients Total', __FILE__), 'visible' => true, 'icon' => '<i class="fas fa-users"></i>', 'iconAndName' => true],
+				'asus_clients_wifi24' => ['name' => __('Nb Clients WiFi 2.4GHz', __FILE__), 'visible' => true, 'icon' => '<i class="fas fa-users"></i>', 'iconAndName' => true],
+				'asus_clients_wifi5' => ['name' => __('Nb Clients WiFi 5GHz', __FILE__), 'visible' => true, 'icon' => '<i class="fas fa-users"></i>', 'iconAndName' => true],
+				'asus_clients_wired' => ['name' => __('Nb Clients RJ45', __FILE__), 'visible' => true, 'icon' => '<i class="fas fa-users"></i>', 'iconAndName' => true],
+				'asus_wan0_ip' => ['name' => __('IP Internet', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-globe"></i>', 'iconAndName' => true],
+				'asus_wifi_temp' => ['name' => __('Températures WiFi', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-temperature-high"></i>', 'iconAndName' => true],
+				'asus_wifi2g_temp' => ['name' => __('Température WiFi 2.4GHz', __FILE__), 'unit' => '°C', 'visible' => true, 'icon' => '<i class="fas fa-temperature-low"></i>', 'iconAndName' => true],
+				'asus_wifi5g_temp' => ['name' => __('Température WiFi 5GHz', __FILE__), 'unit' => '°C', 'visible' => true, 'icon' => '<i class="fas fa-temperature-low"></i>', 'iconAndName' => true],
+			];
 		}
 
-		$MonitoringCmd = $this->getCmd(null, 'cpu');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('CPU(s)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cpu');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-microchip"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
+		$commands += [
+			'cpu' => ['name' => __('CPU(s)', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-microchip"></i>'],
+			'cpu_temp' => ['name' => __('Température CPU', __FILE__), 'unit' => '°C', 'visible' => true],
+			'cpu_nb' => ['name' => __('Nb CPU', __FILE__)],
+			'cpu_freq' => ['name' => __('Fréquence CPU', __FILE__), 'unit' => 'MHz'],
+			'perso1' => ['name' => __('Perso1', __FILE__), 'subType' => 'string'],
+			'perso2' => ['name' => __('Perso2', __FILE__), 'subType' => 'string'],
+			'perso3' => ['name' => __('Perso3', __FILE__), 'subType' => 'string'],
+			'perso4' => ['name' => __('Perso4', __FILE__), 'subType' => 'string'],
+		];
 
-		$MonitoringCmd = $this->getCmd(null, 'cpu_temp');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Température CPU', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cpu_temp');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('°C');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cpu_nb');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Nb CPU', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cpu_nb');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cpu_freq');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Fréquence CPU', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cpu_freq');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('MHz');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'perso1');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Perso1', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('perso1');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'perso2');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Perso2', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('perso2');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'perso3');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Perso3', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('perso3');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'perso4');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Perso4', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('perso4');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		// Création des commandes pour les cartes réseau supplémentaires
+		// Cartes réseau supplémentaires : identifiant logique formé du nom de la carte (caractères spéciaux remplacés)
 		if ($this->getConfiguration('multi_if', '0') == '1') {
-			$multi_if_list = $this->getConfiguration('multi_if_list', '');
-			if (!empty($multi_if_list)) {
-				// Nettoyer et parser la liste des cartes réseau
-				$network_cards = array_map('trim', explode(',', $multi_if_list));
-				
-				foreach ($network_cards as $if_name) {
-					if (empty($if_name)) {
-						continue;
-					}
-					
-					// Remplacer les caractères spéciaux par des underscores pour le logicalId
-					$if_safe = preg_replace('/[^a-zA-Z0-9]/', '_', $if_name);
-					
-					// Commande network_infos pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_infos_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Infos Réseau', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_infos_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('string');
-						$MonitoringCmd->setDisplay('icon', '<i class="fas fa-ethernet"></i>');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(1);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network (TX-RX formaté) pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Réseau (TX-RX)', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('string');
-						$MonitoringCmd->setDisplay('icon', '<i class="fas fa-exchange-alt"></i>');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(1);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network_tx pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_tx_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Réseau (TX)', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_tx_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('numeric');
-						$MonitoringCmd->setUnite('Mo');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(0);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network_rx pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_rx_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Réseau (RX)', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_rx_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('numeric');
-						$MonitoringCmd->setUnite('Mo');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(0);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network_name pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_name_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Carte Réseau', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_name_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('string');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(1);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network_ip pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_ip_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Adresse IP', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_ip_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('string');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(1);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
+			foreach (array_map('trim', explode(',', $this->getConfiguration('multi_if_list', ''))) as $if_name) {
+				if ($if_name === '') {
+					continue;
 				}
+				$if_safe = preg_replace('/[^a-zA-Z0-9]/', '_', $if_name);
+				$commands += [
+					'network_infos_' . $if_safe => ['name' => __('Infos Réseau', __FILE__) . ' (' . $if_name . ')', 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-ethernet"></i>'],
+					'network_' . $if_safe => ['name' => __('Réseau (TX-RX)', __FILE__) . ' (' . $if_name . ')', 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-exchange-alt"></i>'],
+					'network_tx_' . $if_safe => ['name' => __('Réseau (TX)', __FILE__) . ' (' . $if_name . ')', 'unit' => 'Mo'],
+					'network_rx_' . $if_safe => ['name' => __('Réseau (RX)', __FILE__) . ' (' . $if_name . ')', 'unit' => 'Mo'],
+					'network_name_' . $if_safe => ['name' => __('Carte Réseau', __FILE__) . ' (' . $if_name . ')', 'subType' => 'string', 'visible' => true],
+					'network_ip_' . $if_safe => ['name' => __('Adresse IP', __FILE__) . ' (' . $if_name . ')', 'subType' => 'string', 'visible' => true],
+				];
 			}
 		}
+
+		return $commands;
+	}
+
+	/**
+	 * Crée les commandes manquantes de l'équipement (voir commandDefinitions) ; une commande existante n'est jamais
+	 * modifiée. Ordre d'affichage : la position dans la liste, que les commandes précédentes existent déjà ou non.
+	 * Appelée à la sauvegarde (postSave) et à la mise à jour du plugin.
+	 *
+	 * @return list<string> identifiants logiques des commandes créées
+	 */
+	public function createCommands(): array {
+		$created = [];
+		$order = 1;
+		foreach ($this->commandDefinitions() as $logicalId => $definition) {
+			if (!is_object($this->getCmd(null, $logicalId))) {
+				$cmd = new MonitoringCmd();
+				$cmd->setName($definition['name']);
+				$cmd->setEqLogic_id($this->getId());
+				$cmd->setLogicalId($logicalId);
+				$cmd->setType($definition['type'] ?? 'info');
+				$cmd->setSubType($definition['subType'] ?? 'numeric');
+				if (isset($definition['unit'])) {
+					$cmd->setUnite($definition['unit']);
+				}
+				if (isset($definition['value'])) {
+					$linked = $this->getCmd(null, $definition['value']);
+					if (is_object($linked)) {
+						$cmd->setValue($linked->getId());
+					}
+				}
+				if (isset($definition['icon'])) {
+					$cmd->setDisplay('icon', $definition['icon']);
+				}
+				if ($definition['returnLine'] ?? true) {
+					$cmd->setDisplay('forceReturnLineBefore', '1');
+					$cmd->setDisplay('forceReturnLineAfter', '1');
+				}
+				if ($definition['iconAndName'] ?? false) {
+					$cmd->setDisplay('showIconAndNamedashboard', '1');
+					$cmd->setDisplay('showIconAndNamemobile', '1');
+				}
+				$cmd->setIsVisible(($definition['visible'] ?? false) ? 1 : 0);
+				if (isset($definition['historized'])) {
+					$cmd->setIsHistorized($definition['historized'] ? 1 : 0);
+				}
+				if (isset($definition['template'])) {
+					$cmd->setTemplate('dashboard', $definition['template']);
+					$cmd->setTemplate('mobile', $definition['template']);
+				}
+				$cmd->setOrder($order);
+				$cmd->save();
+				$created[] = $logicalId;
+			}
+			$order++;
+		}
+
+		// Relevé actif (Cron Status à 1) tant qu'aucune valeur n'a été enregistrée
+		$cronStatus = $this->getCmd(null, 'cron_status');
+		if (is_object($cronStatus) && $cronStatus->execCmd() === '') {
+			$this->checkAndUpdateCmd('cron_status', '1');
+		}
+		return $created;
+	}
+
+	/**
+	 * Commandes de l'équipement (createCommands), tâche du relevé personnalisé, puis relevé en arrière-plan.
+	 */
+	public function postSave(): void {
+		$this->createCommands();
 
 		if ($this->getConfiguration('pull_use_custom', '0') == '1') {
 			$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => (int) $this->getId()]);
