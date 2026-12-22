@@ -159,8 +159,11 @@ final class FormatTest extends MonitoringTestCase {
             ['Total : 5 - WiFi 2.4Ghz : 2 - WiFi 5GHz : 2 - RJ45 : 1', 5, 2, 2, 1],
             $this->monitoring->formatAsusWRTClients('{"AA":{"2G":["a","b"],"5G":["c"],"wired_mac":["d"]},"BB":{"5G":["e"]}}', 'Équipement')
         );
-        $this->assertSame(['', 0, 0, 0, 0], $this->monitoring->formatAsusWRTClients('', 'Équipement'));
-        $this->assertSame(['', 0, 0, 0, 0], $this->monitoring->formatAsusWRTClients('{pas du json', 'Équipement'));
+        // Liste valide, sans client : de vrais 0 ; réponse vide, JSON coupé ou autre chose qu'une liste : non relevée
+        $this->assertSame(['Total : 0 - WiFi 2.4Ghz : 0 - WiFi 5GHz : 0 - RJ45 : 0', 0, 0, 0, 0], $this->monitoring->formatAsusWRTClients('{}', 'Équipement'));
+        foreach (['', '{"AA":{"2G":["a","b"', 'null', '"texte"', '5'] as $answer) {
+            $this->assertNull($this->monitoring->formatAsusWRTClients($answer, 'Équipement'), $answer);
+        }
     }
 
     public function testAsusWrtWifiTemperatures(): void {

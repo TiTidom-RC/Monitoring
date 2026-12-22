@@ -12,12 +12,19 @@ use Monitoring\Tests\Support\MonitoringTestCase;
  */
 final class UnreadValueTest extends MonitoringTestCase {
     private MonitoringCollectProbe $probe;
-    /** @var array<string, string> réponses du scénario Linux distant de tests/Fixtures/collect.json */
+    /** @var array<string, string> réponses du scénario utilisé (tests/Fixtures/collect.json) */
     private array $outputs = [];
 
     protected function setUp(): void {
         parent::setUp();
-        $scenario = json_decode((string) file_get_contents(dirname(__DIR__) . '/Fixtures/collect.json'), true)['linux-distant'];
+        $this->useScenario('linux-distant');
+    }
+
+    /**
+     * Équipement et réponses d'un scénario de tests/Fixtures/collect.json.
+     */
+    private function useScenario(string $name): void {
+        $scenario = json_decode((string) file_get_contents(dirname(__DIR__) . '/Fixtures/collect.json'), true)[$name];
         $host = new \sshmanager();
         $host->setName('Hôte SSH');
         $host->setEqType_name('sshmanager');
@@ -122,5 +129,21 @@ final class UnreadValueTest extends MonitoringTestCase {
         $this->assertArrayHasKey('memory_available_percent', $values, 'les autres valeurs sont publiées');
         $this->assertSame(['[Équipement][VALUES] Disk: no value on this collection, last value kept'], $this->stateLogs());
         $this->assertSame(['[Équipement][VALUES] HDD: unreadable answer (- - - -)'], $this->logMessagesContaining('unreadable answer', 'Monitoring', 'debug'));
+    }
+
+    public function testTruncatedAsusWrtClientListIsNotPublishedAsZeroClient(): void {
+        $this->useScenario('asuswrt');
+        $this->assertSame(4, $this->collect()['asus_clients_total']);
+
+        // Fichier lu pendant que le routeur le réécrit
+        $values = $this->collect(['AsusWRT Clients' => '{"client":{"2G":["a","b"']);
+        foreach (['asus_clients', 'asus_clients_total', 'asus_clients_wifi24', 'asus_clients_wifi5', 'asus_clients_wired'] as $key) {
+            $this->assertArrayNotHasKey($key, $values);
+        }
+        $this->assertArrayHasKey('asus_wan0_ip', $values, 'les autres valeurs sont publiées');
+        $this->assertSame(['[Équipement][VALUES] AsusWRT Clients: no value on this collection, last value kept'], $this->stateLogs());
+
+        // Liste valide sans client : 0 est publié
+        $this->assertSame(0, $this->collect(['AsusWRT Clients' => '{}'])['asus_clients_total']);
     }
 }

@@ -2094,35 +2094,38 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * @return array{string, int, int, int, int} texte, nombre total, WiFi 2,4 GHz, WiFi 5 GHz, filaires
+	 * Clients connectés, comptés dans la liste JSON du routeur ; une liste valide sans client donne 0.
+	 *
+	 * @return array{string, int, int, int, int}|null texte, nombre total, WiFi 2,4 GHz, WiFi 5 GHz, filaires ; null si la réponse est vide ou illisible (valeur non relevée)
 	 */
-	public function formatAsusWRTClients(string $_clients, string $_equipement): array {
-		[$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired] = ['', 0, 0, 0, 0];
-		if (empty($_clients)) {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Error :: empty list');
-			return [$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired];
+	public function formatAsusWRTClients(string $_clients, string $_equipement): ?array {
+		if (trim($_clients) === '') {
+			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Error :: empty answer');
+			return null;
 		}
 
 		$clients_data = json_decode($_clients, true);
-		if (json_last_error() === JSON_ERROR_NONE) {
-			// On compte le nombre de clients 2.4GHz, 5GHz et filaire
-			foreach ($clients_data as $client) {
-				if (isset($client['2G']) && is_array($client['2G'])) {
-					$clients_wifi_2G += count($client['2G']);
-				}
-				if (isset($client['5G']) && is_array($client['5G'])) {
-					$clients_wifi_5G += count($client['5G']);
-				}
-				if (isset($client['wired_mac']) && is_array($client['wired_mac'])) {
-					$clients_wired += count($client['wired_mac']);
-				}
-			}
-			$clients_nb = $clients_wifi_2G + $clients_wifi_5G + $clients_wired;
-			$clients_str = 'Total : ' . $clients_nb . ' - WiFi 2.4Ghz : ' . $clients_wifi_2G . ' - WiFi 5GHz : ' . $clients_wifi_5G . ' - RJ45 : ' . $clients_wired;
-
-		} else {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] JSON decoding error :: ' . json_last_error_msg());
+		if (!is_array($clients_data)) {
+			$reason = json_last_error() === JSON_ERROR_NONE ? 'not a list' : json_last_error_msg();
+			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Unreadable client list :: ' . $reason);
+			return null;
 		}
+
+		// On compte le nombre de clients 2.4GHz, 5GHz et filaire
+		$clients_wifi_2G = $clients_wifi_5G = $clients_wired = 0;
+		foreach ($clients_data as $client) {
+			if (isset($client['2G']) && is_array($client['2G'])) {
+				$clients_wifi_2G += count($client['2G']);
+			}
+			if (isset($client['5G']) && is_array($client['5G'])) {
+				$clients_wifi_5G += count($client['5G']);
+			}
+			if (isset($client['wired_mac']) && is_array($client['wired_mac'])) {
+				$clients_wired += count($client['wired_mac']);
+			}
+		}
+		$clients_nb = $clients_wifi_2G + $clients_wifi_5G + $clients_wired;
+		$clients_str = 'Total : ' . $clients_nb . ' - WiFi 2.4Ghz : ' . $clients_wifi_2G . ' - WiFi 5GHz : ' . $clients_wifi_5G . ' - RJ45 : ' . $clients_wired;
 
 		log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Connected clients :: ' . $clients_nb . ' (' . $clients_wifi_2G . ' WiFi 2.4GHz | ' . $clients_wifi_5G . ' WiFi 5GHz | ' . $clients_wired . ' RJ45)');
 		return [$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired];
@@ -2912,7 +2915,8 @@ class Monitoring extends eqLogic {
 
 					if ($isAsusWRT) {
 						// AsusWRT Values
-						[$asus_clients, $asus_clients_nb, $asus_clients_wifi_2G, $asus_clients_wifi_5G, $asus_clients_wired] = isset($asus_clients_value) ? $this->formatAsusWRTClients($asus_clients_value, $equipement) : ['', 0, 0, 0, 0];
+						$asusClientsResult = $this->formatAsusWRTClients((string) $asus_clients_value, $equipement);
+						[$asus_clients, $asus_clients_nb, $asus_clients_wifi_2G, $asus_clients_wifi_5G, $asus_clients_wired] = $asusClientsResult ?? array_fill(0, 5, null);
 						$asus_wifi_temp = $this->formatAsusWRTWifiTemp($asus_wifi2g_temp_value ?? '', $asus_wifi5g_temp_value ?? '', $equipement);
 
 						$dataresult = array_merge($dataresult, [
@@ -2961,7 +2965,7 @@ class Monitoring extends eqLogic {
 					}
 					if ($isAsusWRT) {
 						$readGroups['AsusWRT Firmware'] = [(string) $asus_fw_check_value !== '', ['asus_fw_check']];
-						$readGroups['AsusWRT Clients'] = [(string) $asus_clients_value !== '', ['asus_clients', 'asus_clients_total', 'asus_clients_wifi24', 'asus_clients_wifi5', 'asus_clients_wired']];
+						$readGroups['AsusWRT Clients'] = [$asusClientsResult !== null, ['asus_clients', 'asus_clients_total', 'asus_clients_wifi24', 'asus_clients_wifi5', 'asus_clients_wired']];
 						$readGroups['AsusWRT WiFi 2.4GHz'] = [(string) $asus_wifi2g_temp_value !== '', ['asus_wifi2g_temp']];
 						$readGroups['AsusWRT WiFi 5GHz'] = [(string) $asus_wifi5g_temp_value !== '', ['asus_wifi5g_temp']];
 						$readGroups['AsusWRT WAN IP'] = [(string) $asus_wan0_ip_value !== '', ['asus_wan0_ip']];
