@@ -45,6 +45,11 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
   PHP 8.4 ne signale pas une syntaxe 8.3+ incompatible avec 8.2 : ce contrôle-là relève de la règle ci-dessus et de la CI.
 - **Propriétés des classes du plugin qui étendent `eqLogic` ou `cmd`** : leur nom commence toujours par `_`, statiques comprises. Le Core (`DB::getFields`) prend toute autre propriété pour une colonne de la table `eqLogic` ou `cmd`, et la sauvegarde d'un équipement ou d'une commande échoue (« Unknown column … »). Les variables locales et les constantes ne sont pas concernées.
 
+## Installation et mise à jour (`plugin_info/install.php`)
+
+- Le Core n'appelle pas `Monitoring_update()` si le plugin est désactivé. Ce qui ne dépend pas de la classe du plugin (ménage des fichiers, conversions simples) va dans `Monitoring_post_plugin_install()`, appelée à chaque installation ou mise à jour, même plugin désactivé ; elle n'utilise jamais cette classe, que le Core ne charge pas dans ce cas.
+- À la réactivation, le Core sauvegarde les équipements avant d'appeler `Monitoring_install()`, et ignore une sauvegarde refusée : l'équipement reste désactivé. `preSave()` ne refuse donc que les valeurs saisies ; une valeur invalide déjà enregistrée est retirée, avec un message et une ligne de log.
+
 ## Tests
 
 - PHP : PHPUnit 13 (installé globalement dans la Debian WSL), depuis la racine du dépôt : `wsl -d Debian -- bash tests/run.sh`. Les tests chargent la **vraie classe de SSH Manager** depuis le dépôt voisin `../SSH-Manager` (ou `SSHMANAGER_DIR`), avec son faux Core (`tests/Support/JeedomCore.php`). Ajouter ou adapter les tests de `tests/` avec chaque nouvelle fonction ou correctif.

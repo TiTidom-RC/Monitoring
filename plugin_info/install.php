@@ -18,6 +18,113 @@
 
 require_once __DIR__ . '/../../../core/php/core.inc.php';
 
+/**
+ * Anciennes unités des commandes converties, puis ménage dans les répertoires du plugin.
+ *
+ * Appelée par le Core après chaque installation ou mise à jour du plugin, même désactivé, avant Monitoring_install ou
+ * Monitoring_update. N'utilise pas la classe Monitoring : le Core ne la charge pas quand le plugin est désactivé.
+ */
+function Monitoring_post_plugin_install(): void {
+    foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
+        try {
+            // Convert Unite 'o' to 'Mo' for Network TX/RX
+            // Convert Unite from 'Ko' to 'Mo' for HDD and Swap
+            $_cmdArray = [
+                'hdd_total',
+                'hdd_used',
+                'hdd_free',
+
+                'swap_total',
+                'swap_used',
+                'swap_free',
+
+                'syno_hddv2_total',
+                'syno_hddv2_used',
+                'syno_hddv2_free',
+
+                'syno_hddv3_total',
+                'syno_hddv3_used',
+                'syno_hddv3_free',
+
+                'syno_hddv4_total',
+                'syno_hddv4_used',
+                'syno_hddv4_free',
+
+                'syno_hddusb_total',
+                'syno_hddusb_used',
+                'syno_hddusb_free',
+
+                'syno_hddesata_total',
+                'syno_hddesata_used',
+                'syno_hddesata_free',
+
+                'memory_total',
+                'memory_used',
+                'memory_free',
+                'memory_buffcache',
+                'memory_available',
+
+                'network_tx',
+                'network_rx',
+            ];
+            foreach ($_cmdArray as $_cmdNet) {
+                $_cmdNet = $Monitoring->getCmd(null, $_cmdNet);
+                if (is_object($_cmdNet) && in_array($_cmdNet->getUnite(), ['octets', 'Ko'])) {
+                    $_cmdNet->setUnite('Mo');
+                    $_cmdNet->save();
+                }
+            }
+        } catch (\Throwable $e) {
+            log::add('Monitoring', 'error', '[' . $Monitoring->getName() . '][UPDATE] Command units not converted (error: ' . $e->getMessage() . ')');
+        }
+    }
+
+    /* Ménage dans les répertoires du plugin */
+    $pluginDir = dirname(__DIR__);
+    try {
+        $pathsToRemove = [
+            // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
+            $pluginDir . '/ressources',
+            $pluginDir . '/mobile',
+            $pluginDir . '/core/img',
+            $pluginDir . '/resources',
+            $pluginDir . '/vendor',
+            $pluginDir . '/plugin_info/packages.json',
+            $pluginDir . '/desktop/js/panel.js',
+            $pluginDir . '/desktop/php/panel.php',
+            $pluginDir . '/composer.json',
+            $pluginDir . '/composer.lock',
+            $pluginDir . '/core/php/.htaccess',
+            // Installation de SSH Manager par les dépendances, remplacée par le bouton de la configuration du plugin
+            $pluginDir . '/core/php/Monitoringcli.php',
+        ];
+
+        $cleanupRemoved = 0;
+        $cleanupErrors = 0;
+        foreach ($pathsToRemove as $path) {
+            if (file_exists($path)) {
+                $output = [];
+                $returnVar = 0;
+                exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
+                if ($returnVar !== 0) {
+                    $cleanupErrors++;
+                    log::add('Monitoring', 'warning', '[CLEANUP_KO] Cannot remove "' . $path . '" (exit code ' . $returnVar . ', error: ' . implode(' ', $output) . ')');
+                } else {
+                    $cleanupRemoved++;
+                    log::add('Monitoring', 'info', '[CLEANUP_OK] Path removed: ' . $path);
+                }
+            }
+        }
+        $cleanupSummary = count($pathsToRemove) . ' path(s) checked, ' . $cleanupRemoved . ' removed';
+        if ($cleanupErrors > 0) {
+            $cleanupSummary .= ', ' . $cleanupErrors . ' error(s)';
+        }
+        log::add('Monitoring', 'debug', '[CLEANUP] ' . $cleanupSummary);
+    } catch (Exception $e) {
+        log::add('Monitoring', 'warning', '[CLEANUP_KO] Cleanup failed (error: ' . $e->getMessage() . ')');
+    }
+}
+
 function Monitoring_install(): void {
     // Get Plugin Version from plugin_info/info.json
     $pluginVersion = Monitoring::getPluginVersion();
@@ -119,8 +226,7 @@ function Monitoring_update(): void {
             $hasRemote = true;
         }
 
-        // Délai ou nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde : retiré (sinon la
-        // sauvegarde serait refusée)
+        // Délai ou nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde : retiré
         if ($Monitoring->removeInvalidSettings()) {
             $Monitoring->save();
         }
@@ -141,54 +247,6 @@ function Monitoring_update(): void {
         } catch (\Throwable $e) {
             log::add('Monitoring', 'error', '[' . $Monitoring->getName() . '][UPDATE] Commands not created (error: ' . Monitoring::maskSecrets($e->getMessage()) . ')');
         }
-
-        // Convert Unite 'o' to 'Mo' for Network TX/RX
-        // Convert Unite from 'Ko' to 'Mo' for HDD and Swap
-        $_cmdArray = [
-            'hdd_total',
-            'hdd_used',
-            'hdd_free',
-
-            'swap_total',
-            'swap_used',
-            'swap_free',
-
-            'syno_hddv2_total',
-            'syno_hddv2_used',
-            'syno_hddv2_free',
-
-            'syno_hddv3_total',
-            'syno_hddv3_used',
-            'syno_hddv3_free',
-
-            'syno_hddv4_total',
-            'syno_hddv4_used',
-            'syno_hddv4_free',
-
-            'syno_hddusb_total',
-            'syno_hddusb_used',
-            'syno_hddusb_free',
-
-            'syno_hddesata_total',
-            'syno_hddesata_used',
-            'syno_hddesata_free',
-
-            'memory_total',
-            'memory_used',
-            'memory_free',
-            'memory_buffcache',
-            'memory_available',
-
-            'network_tx',
-            'network_rx',
-        ];
-        foreach ($_cmdArray as $_cmdNet) {
-            $_cmdNet = $Monitoring->getCmd(null, $_cmdNet);
-            if (is_object($_cmdNet) && in_array($_cmdNet->getUnite(), ['octets', 'Ko'])) {
-                $_cmdNet->setUnite('Mo');
-                $_cmdNet->save();
-            }
-        }
     }
 
     // Équipement distant sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis la
@@ -205,51 +263,6 @@ function Monitoring_update(): void {
             '<a href="/index.php?v=d&p=plugin&id=Monitoring">' . __('Configuration', __FILE__) . '</a>',
             'sshManager'
         );
-    }
-
-    /* Ménage dans les répertoires du plugin */
-    $pluginDir = dirname(__DIR__);
-    try {
-        $pathsToRemove = [
-            // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
-            $pluginDir . '/ressources',
-            $pluginDir . '/mobile',
-            $pluginDir . '/core/img',
-            $pluginDir . '/resources',
-            $pluginDir . '/vendor',
-            $pluginDir . '/plugin_info/packages.json',
-            $pluginDir . '/desktop/js/panel.js',
-            $pluginDir . '/desktop/php/panel.php',
-            $pluginDir . '/composer.json',
-            $pluginDir . '/composer.lock',
-            $pluginDir . '/core/php/.htaccess',
-            // Installation de SSH Manager par les dépendances, remplacée par le bouton de la configuration du plugin
-            $pluginDir . '/core/php/Monitoringcli.php',
-        ];
-
-        $cleanupRemoved = 0;
-        $cleanupErrors = 0;
-        foreach ($pathsToRemove as $path) {
-            if (file_exists($path)) {
-                $output = [];
-                $returnVar = 0;
-                exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
-                if ($returnVar !== 0) {
-                    $cleanupErrors++;
-                    log::add('Monitoring', 'warning', '[CLEANUP_KO] Cannot remove "' . $path . '" (exit code ' . $returnVar . ', error: ' . implode(' ', $output) . ')');
-                } else {
-                    $cleanupRemoved++;
-                    log::add('Monitoring', 'info', '[CLEANUP_OK] Path removed: ' . $path);
-                }
-            }
-        }
-        $cleanupSummary = count($pathsToRemove) . ' path(s) checked, ' . $cleanupRemoved . ' removed';
-        if ($cleanupErrors > 0) {
-            $cleanupSummary .= ', ' . $cleanupErrors . ' error(s)';
-        }
-        log::add('Monitoring', 'debug', '[CLEANUP] ' . $cleanupSummary);
-    } catch (Exception $e) {
-        log::add('Monitoring', 'warning', '[CLEANUP_KO] Cleanup failed (error: ' . Monitoring::maskSecrets($e->getMessage()) . ')');
     }
 }
 

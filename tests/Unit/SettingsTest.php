@@ -73,10 +73,13 @@ final class SettingsTest extends MonitoringTestCase {
     }
 
     public function testSaveRefusesEveryInvalidValue(): void {
-        $probe = self::probe('Hôte', ['timeoutsrv' => 'abc', 'cartereseauautre' => '$(id)', 'multi_if_list' => 'eth1, eth 2']);
+        $eqLogic = self::storedEquipment(['timeoutsrv' => '10']);
+        foreach (['timeoutsrv' => 'abc', 'cartereseauautre' => '$(id)', 'multi_if_list' => 'eth1, eth 2'] as $key => $value) {
+            $eqLogic->setConfiguration($key, $value);
+        }
 
         try {
-            $probe->preSave();
+            $eqLogic->preSave();
             $this->fail('Sauvegarde acceptée');
         } catch (\Exception $e) {
             $this->assertSame(
@@ -106,11 +109,70 @@ final class SettingsTest extends MonitoringTestCase {
         $this->assertSame('', $probe->getConfiguration('cartereseauautre', ''));
         $this->assertSame('eth1, eth3', $probe->getConfiguration('multi_if_list'));
         $this->assertSame([
-            '[Hôte][UPDATE] Invalid SRV timeout (abc): whole number of seconds, 0 or more, expected - value removed (default: 30 s)',
-            '[Hôte][UPDATE] Invalid network interface name ($(id)): 1 to 15 characters among letters, digits, _ . @ - - value removed (network interface detected automatically)',
-            '[Hôte][UPDATE] Invalid network interface name (eth 2): 1 to 15 characters among letters, digits, _ . @ - - removed from additional network interfaces',
+            '[Hôte][SETTINGS] Invalid SRV timeout (abc): whole number of seconds, 0 or more, expected - value removed (default: 30 s)',
+            '[Hôte][SETTINGS] Invalid network interface name ($(id)): 1 to 15 characters among letters, digits, _ . @ - - value removed (network interface detected automatically)',
+            '[Hôte][SETTINGS] Invalid network interface name (eth 2): 1 to 15 characters among letters, digits, _ . @ - - removed from additional network interfaces',
         ], $this->logMessages('Monitoring', 'info'));
+        $this->assertSame([
+            '[Hôte] Timeout SRV invalide (abc) retiré : la valeur par défaut (30 s) est utilisée',
+            '[Hôte] Nom de carte réseau invalide ($(id)) retiré : la carte est détectée automatiquement',
+            '[Hôte] Nom de carte réseau invalide (eth 2) retiré des cartes réseau supplémentaires',
+        ], array_column(\message::$messages, 'message'));
         $probe->preSave();
+    }
+
+    /**
+     * Équipement enregistré avec cette configuration (avant le contrôle des valeurs), puis relu pour être modifié.
+     *
+     * @param array<string, mixed> $configuration
+     */
+    private static function storedEquipment(array $configuration): \Monitoring {
+        $eqLogic = new \Monitoring();
+        $eqLogic->setName('NAS');
+        $eqLogic->setEqType_name('Monitoring');
+        foreach ($configuration as $key => $value) {
+            $eqLogic->setConfiguration($key, $value);
+        }
+        $eqLogic->save();
+        return clone $eqLogic;
+    }
+
+    public function testInvalidStoredValueIsRemovedWhenSaving(): void {
+        // Réactivation du plugin : le Core sauvegarde l'équipement sans rien y changer d'autre que son activation
+        $eqLogic = self::storedEquipment(['timeoutsrv' => '30s', 'multi_if_list' => 'eth1, eth 2']);
+        $eqLogic->setIsEnable(1);
+
+        $eqLogic->preSave();
+
+        $this->assertSame('', $eqLogic->getConfiguration('timeoutsrv', ''));
+        $this->assertSame('eth1', $eqLogic->getConfiguration('multi_if_list'));
+        $this->assertCount(2, $this->logMessagesContaining('[NAS][SETTINGS]', 'Monitoring', 'info'));
+        $this->assertCount(2, \message::$messages);
+    }
+
+    public function testInvalidValueOfANewEquipmentIsRefused(): void {
+        $eqLogic = new \Monitoring();
+        $eqLogic->setName('NAS');
+        $eqLogic->setConfiguration('timeoutsrv', '30s');
+
+        $this->expectExceptionMessage('Timeout SRV invalide (30s)');
+        $eqLogic->preSave();
+    }
+
+    public function testNewInvalidValueIsRefusedEvenWithAnInvalidStoredOne(): void {
+        $eqLogic = self::storedEquipment(['timeoutsrv' => '30s', 'multi_if_list' => 'eth 2']);
+        $eqLogic->setConfiguration('multi_if_list', 'eth 2, eth 3');
+
+        try {
+            $eqLogic->preSave();
+            $this->fail('Sauvegarde acceptée');
+        } catch (\Exception $e) {
+            $this->assertSame('Nom de carte réseau invalide (eth 3) : 1 à 15 caractères parmi lettres, chiffres, _ . @ -', $e->getMessage());
+        }
+        // Rien n'est enregistré : aucune valeur annoncée comme retirée
+        $this->assertSame('30s', $eqLogic->getConfiguration('timeoutsrv'));
+        $this->assertSame([], \message::$messages);
+        $this->assertSame([], $this->logMessages('Monitoring', 'info'));
     }
 
     public function testUpdateKeepsValidValues(): void {

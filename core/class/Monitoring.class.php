@@ -106,32 +106,35 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * Refuse la sauvegarde d'un délai ou d'un nom de carte réseau invalide.
+	 * Délai ou nom de carte réseau invalide : saisi à cette sauvegarde, il est refusé ; déjà enregistré (avant leur
+	 * contrôle), il est retiré. Le Core sauvegarde chaque équipement quand il le réactive avec le plugin, et ignore un
+	 * refus : l'équipement resterait désactivé.
 	 */
 	public function preSave(): void {
+		$stored = eqLogic::byId($this->getId());
+		$storedTimeout = is_object($stored) ? (string) $stored->getConfiguration('timeoutsrv', '') : '';
+		$storedNames = is_object($stored) ? self::configuredInterfaceNames($stored) : [];
+
 		$errors = [];
 		$timeout = $this->getConfiguration('timeoutsrv', '');
-		if (self::invalidTimeout($timeout) !== null) {
+		if (self::invalidTimeout($timeout) !== null && (string) $timeout !== $storedTimeout) {
 			$errors[] = sprintf(__('Timeout SRV invalide (%s) : un nombre entier de secondes, 0 ou plus, est attendu', __FILE__), $timeout);
 		}
-		$names = self::interfaceNames($this->getConfiguration('multi_if_list', ''));
-		$networkCard = trim($this->getConfiguration('cartereseauautre', ''));
-		if ($networkCard !== '') {
-			array_unshift($names, $networkCard);
-		}
-		foreach ($names as $name) {
-			if (self::invalidInterfaceName($name) !== null) {
+		foreach (self::configuredInterfaceNames($this) as $name) {
+			if (self::invalidInterfaceName($name) !== null && !in_array($name, $storedNames, true)) {
 				$errors[] = sprintf(__('Nom de carte réseau invalide (%s) : 1 à 15 caractères parmi lettres, chiffres, _ . @ -', __FILE__), $name);
 			}
 		}
 		if (!empty($errors)) {
 			throw new Exception(implode('<br>', $errors));
 		}
+		$this->removeInvalidSettings();
 	}
 
 	/**
-	 * Retire un délai ou un nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde (mise à jour du
-	 * plugin) ; chaque valeur retirée est journalisée.
+	 * Retire un délai ou un nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde (à la mise à jour
+	 * du plugin, sinon à la sauvegarde suivante) ; chaque valeur retirée est journalisée et signalée dans le centre de
+	 * messages.
 	 *
 	 * @return bool true si la configuration a changé (à sauvegarder)
 	 */
@@ -140,7 +143,8 @@ class Monitoring extends eqLogic {
 		$timeout = $this->getConfiguration('timeoutsrv', '');
 		if (self::invalidTimeout($timeout) !== null) {
 			$this->setConfiguration('timeoutsrv', '');
-			log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidTimeout($timeout) . ' - value removed (default: 30 s)');
+			log::add('Monitoring', 'info', '[' . $this->getName() . '][SETTINGS] ' . self::invalidTimeout($timeout) . ' - value removed (default: 30 s)');
+			message::add('Monitoring', sprintf(__('[%s] Timeout SRV invalide (%s) retiré : la valeur par défaut (30 s) est utilisée', __FILE__), $this->getName(), $timeout));
 			$changed = true;
 		}
 		$networkCard = trim($this->getConfiguration('cartereseauautre', ''));
@@ -149,19 +153,35 @@ class Monitoring extends eqLogic {
 			if ($this->getConfiguration('cartereseau') == 'netautre') {
 				$this->setConfiguration('cartereseau', 'netauto');
 			}
-			log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidInterfaceName($networkCard) . ' - value removed (network interface detected automatically)');
+			log::add('Monitoring', 'info', '[' . $this->getName() . '][SETTINGS] ' . self::invalidInterfaceName($networkCard) . ' - value removed (network interface detected automatically)');
+			message::add('Monitoring', sprintf(__('[%s] Nom de carte réseau invalide (%s) retiré : la carte est détectée automatiquement', __FILE__), $this->getName(), $networkCard));
 			$changed = true;
 		}
 		$names = self::interfaceNames($this->getConfiguration('multi_if_list', ''));
 		$validNames = array_values(array_filter($names, fn(string $name) => self::invalidInterfaceName($name) === null));
 		if (count($validNames) !== count($names)) {
 			foreach (array_diff($names, $validNames) as $name) {
-				log::add('Monitoring', 'info', '[' . $this->getName() . '][UPDATE] ' . self::invalidInterfaceName($name) . ' - removed from additional network interfaces');
+				log::add('Monitoring', 'info', '[' . $this->getName() . '][SETTINGS] ' . self::invalidInterfaceName($name) . ' - removed from additional network interfaces');
+				message::add('Monitoring', sprintf(__('[%s] Nom de carte réseau invalide (%s) retiré des cartes réseau supplémentaires', __FILE__), $this->getName(), $name));
 			}
 			$this->setConfiguration('multi_if_list', implode(', ', $validNames));
 			$changed = true;
 		}
 		return $changed;
+	}
+
+	/**
+	 * Noms de cartes réseau saisis dans la configuration d'un équipement : la carte principale, puis les supplémentaires.
+	 *
+	 * @return list<string>
+	 */
+	private static function configuredInterfaceNames(eqLogic $eqLogic): array {
+		$names = self::interfaceNames($eqLogic->getConfiguration('multi_if_list', ''));
+		$networkCard = trim($eqLogic->getConfiguration('cartereseauautre', ''));
+		if ($networkCard !== '') {
+			array_unshift($names, $networkCard);
+		}
+		return $names;
 	}
 
 	/**
