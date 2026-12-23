@@ -104,6 +104,7 @@ function Monitoring_post_plugin_install(): void {
             $pluginDir . '/.gitattributes',
             $pluginDir . '/.gitignore',
             $pluginDir . '/CLAUDE.md',
+            $pluginDir . '/README.md',
             $pluginDir . '/phpstan.neon.dist',
         ];
 
