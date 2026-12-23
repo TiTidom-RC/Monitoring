@@ -52,14 +52,14 @@ final class FileSourceTest extends MonitoringTestCase {
         // Tout sauf chiffres, point et virgule est retiré (« N/A » devient vide) : la source suivante est essayée
         $this->assertSame(
             ['cpu_freq' => '1600000', 'cpu_freq_id' => 2],
-            $this->monitoring->getCPUFreq([1 => ['file', $this->dir . '/hwmon5/cpuinfo_max_freq'], 2 => ['file', $this->dir . '/hwmon*/scaling_cur_freq']], 'Équipement')
+            $this->monitoring->getCPUFreq([1 => ['file', $this->dir . '/hwmon5/cpuinfo_max_freq'], 2 => ['file', $this->dir . '/hwmon*/scaling_cur_freq']])
         );
     }
 
     public function testFrequencyUsesTheSameFileSources(): void {
         $this->assertSame(
             ['cpu_freq' => '1600000', 'cpu_freq_id' => 1],
-            $this->monitoring->getCPUFreq([1 => ['file', $this->dir . '/hwmon*/scaling_cur_freq']], 'Équipement')
+            $this->monitoring->getCPUFreq([1 => ['file', $this->dir . '/hwmon*/scaling_cur_freq']])
         );
     }
 }

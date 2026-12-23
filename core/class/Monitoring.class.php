@@ -92,6 +92,9 @@ class Monitoring extends eqLogic {
 		return sprintf('Invalid SRV timeout (%s): whole number of seconds, 0 or more, expected', $value);
 	}
 
+	/** Ports Wi-Fi d'AsusWRT (2,4 et 5 GHz) : clé de configuration => port utilisé si elle est vide */
+	private const ASUSWRT_WIFI_PORTS = ['asuswrt_wifi2g_if' => 'eth1', 'asuswrt_wifi5g_if' => 'eth2'];
+
 	/**
 	 * Nom d'une carte réseau : 1 à 15 caractères (longueur maximale sous Linux et FreeBSD) parmi lettres, chiffres,
 	 * « _ », « . », « @ » et « - ». Nom inséré dans les commandes de relevé.
@@ -167,11 +170,21 @@ class Monitoring extends eqLogic {
 			$this->setConfiguration('multi_if_list', implode(', ', $validNames));
 			$changed = true;
 		}
+		foreach (self::ASUSWRT_WIFI_PORTS as $key => $default) {
+			$port = trim($this->getConfiguration($key, ''));
+			if ($port !== '' && self::invalidInterfaceName($port) !== null) {
+				$this->setConfiguration($key, '');
+				log::add('Monitoring', 'info', '[' . $this->getName() . '][SETTINGS] ' . self::invalidInterfaceName($port) . ' - value removed (default: ' . $default . ')');
+				message::add('Monitoring', sprintf(__('[%s] Port WiFi invalide (%s) retiré : la valeur par défaut (%s) est utilisée', __FILE__), $this->getName(), $port, $default));
+				$changed = true;
+			}
+		}
 		return $changed;
 	}
 
 	/**
-	 * Noms de cartes réseau saisis dans la configuration d'un équipement : la carte principale, puis les supplémentaires.
+	 * Noms de cartes réseau saisis dans la configuration d'un équipement : la carte principale, les supplémentaires, puis les
+	 * ports Wi-Fi d'AsusWRT.
 	 *
 	 * @return list<string>
 	 */
@@ -180,6 +193,12 @@ class Monitoring extends eqLogic {
 		$networkCard = trim($eqLogic->getConfiguration('cartereseauautre', ''));
 		if ($networkCard !== '') {
 			array_unshift($names, $networkCard);
+		}
+		foreach (array_keys(self::ASUSWRT_WIFI_PORTS) as $key) {
+			$port = trim($eqLogic->getConfiguration($key, ''));
+			if ($port !== '') {
+				$names[] = $port;
+			}
 		}
 		return $names;
 	}
@@ -569,10 +588,6 @@ class Monitoring extends eqLogic {
 		}
 	}
 
-	public function postUpdate(): void {
-
-	}
-
 	/**
 	 * Commandes de l'équipement, dans leur ordre d'affichage, selon sa configuration (volumes Synology activés,
 	 * AsusWRT, cartes réseau supplémentaires) : réglages par identifiant logique. Par défaut, une commande est une info
@@ -848,10 +863,6 @@ class Monitoring extends eqLogic {
 	public static $_widgetPossibility = ['custom' => true, 'custom::layout' => false];
 
 	public function toHtml($_version = 'dashboard') {
-
-		// $backtrace = debug_backtrace();
-		// log::add('Monitoring', 'debug', '['. $this->getName() .'][toHtml] Caller :: ' . json_encode($backtrace));
-
 		$replace = $this->preToHtml($_version);
 		if (!is_array($replace)) {
 			return $replace;
@@ -1087,7 +1098,7 @@ class Monitoring extends eqLogic {
 	 * @param array<int|string, array{string, string}>|string $hddCmds commandes candidates ([type, commande] par identifiant) ou commande unique
 	 * @return array{hdd_value: string, hdd_id: int|string}
 	 */
-	public function getHDD(array|string $hddCmds, string $equipement, string $localOrRemote = 'local', ?string $hostId = '', float $cmd_delay = 0.0): array {
+	public function getHDD(array|string $hddCmds, string $localOrRemote = 'local', ?string $hostId = '', float $cmd_delay = 0.0): array {
 		$result = ['hdd_value' => '', 'hdd_id' => 'N/A'];
 		if (is_array($hddCmds)) {
 			$result['hdd_id'] = 'KO';
@@ -1116,7 +1127,7 @@ class Monitoring extends eqLogic {
 	 * @param array<int|string, array{string, string}> $cpuFreqArray commandes candidates ([type, commande] par identifiant)
 	 * @return array{cpu_freq: string, cpu_freq_id: int|string}
 	 */
-	public function getCPUFreq(array $cpuFreqArray, string $equipement, string $localOrRemote = 'local', ?string $hostId = '', float $cmd_delay = 0.0): array {
+	public function getCPUFreq(array $cpuFreqArray, string $localOrRemote = 'local', ?string $hostId = '', float $cmd_delay = 0.0): array {
 		$result = ['cpu_freq' => '', 'cpu_freq_id' => 'KO'];
 		foreach ($cpuFreqArray as $id => [$type, $command]) {
 			if ($localOrRemote == 'local' && $type == 'file') {
@@ -1428,10 +1439,8 @@ class Monitoring extends eqLogic {
 		$detect_virt_cmd = "systemd-detect-virt | cat";
 		$detect_virt = $this->execSRV($detect_virt_cmd, 'DetectVirt');
 		$lxcValues = ['LXC', 'KVM'];
-		$foundLXC = false;
 		foreach ($lxcValues as $lxcValue) {
 			if (stripos($detect_virt, $lxcValue) !== false) {
-				$foundLXC = true;
 				if ($foundARMv) {
 					$archSubKey = $lxcValue;
 					$archKeyType .= ' + ' . $lxcValue;
@@ -2603,7 +2612,7 @@ class Monitoring extends eqLogic {
 					$swap_value = isset($commands['swap']) ? $this->execSSH($hostId, $commands['swap'], 'Swap', $cmd_delay) : $memory_value;
 					
 					// Récupération des infos HDD
-					['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], $equipement, 'remote', $hostId, $cmd_delay);
+					['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], 'remote', $hostId, $cmd_delay);
 
 					$network_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network'], 'NetworkRXTX', $cmd_delay) : '';
 					$network_ip_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network_ip'], 'NetworkIP', $cmd_delay) : '';
@@ -2621,7 +2630,7 @@ class Monitoring extends eqLogic {
 					
 					$cpu_nb = $this->execSSH($hostId, $commands['cpu_nb'], 'NbCPU', $cmd_delay);
 					
-					['cpu_freq' => $cpu_freq, 'cpu_freq_id' => $cpu_freq_id] = $this->getCPUFreq($commands['cpu_freq'], $equipement, 'remote', $hostId, $cmd_delay);
+					['cpu_freq' => $cpu_freq, 'cpu_freq_id' => $cpu_freq_id] = $this->getCPUFreq($commands['cpu_freq'], 'remote', $hostId, $cmd_delay);
 					['cpu_temp' => $cpu_temp, 'cpu_temp_id' => $cpu_temp_id] = $this->getCPUTemp($commands['cpu_temp'], $equipement, 'remote', $hostId, $cmd_delay);
 
 					if ($isSynology) {
@@ -2651,12 +2660,13 @@ class Monitoring extends eqLogic {
 						// Récupération du nombre de la liste des clients WIFI au format JSON
 						$asus_clients_value = $this->execSSH($hostId, $commands['clients'], 'AsusWRT Clients', $cmd_delay);
 						// Récupération de la température des cartes Wifi
-						// Pour la 2.4G, si le champ de configuration est vide, on exécute la commande par défaut sinon en remplace la valeur eth1 par celle définie dans la conf
-						// Pour la 5G, si le champ de configuration est vide, on exécute la commande par défaut sinon en remplace la valeur eth2 par celle définie dans la conf
-						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 2.4Ghz :: ' . ($this->getConfiguration('asuswrt_wifi2g_if', '') == '' ? 'eth1 (default)' : $this->getConfiguration('asuswrt_wifi2g_if', '')));
-						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 5Ghz :: ' . ($this->getConfiguration('asuswrt_wifi5g_if', '') == '' ? 'eth2 (default)' : $this->getConfiguration('asuswrt_wifi5g_if', '')));
-						$asus_wifi2g_temp_value = $this->execSSH($hostId, $this->getConfiguration('asuswrt_wifi2g_if', '') == '' ? $commands['wifi2g_temp'] : str_replace('eth1', $this->getConfiguration('asuswrt_wifi2g_if', ''), $commands['wifi2g_temp']), 'AsusWRT WiFi 2.4G Temp', $cmd_delay);
-						$asus_wifi5g_temp_value = $this->execSSH($hostId, $this->getConfiguration('asuswrt_wifi5g_if', '') == '' ? $commands['wifi5g_temp'] : str_replace('eth2', $this->getConfiguration('asuswrt_wifi5g_if', ''), $commands['wifi5g_temp']), 'AsusWRT WiFi 5G Temp', $cmd_delay);
+						// Ports de la configuration, à la place de ceux des commandes (eth1 et eth2)
+						$wifi2g_if = trim($this->getConfiguration('asuswrt_wifi2g_if', '')) ?: self::ASUSWRT_WIFI_PORTS['asuswrt_wifi2g_if'];
+						$wifi5g_if = trim($this->getConfiguration('asuswrt_wifi5g_if', '')) ?: self::ASUSWRT_WIFI_PORTS['asuswrt_wifi5g_if'];
+						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 2.4Ghz :: ' . $wifi2g_if);
+						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 5Ghz :: ' . $wifi5g_if);
+						$asus_wifi2g_temp_value = $this->execSSH($hostId, str_replace('eth1', $wifi2g_if, $commands['wifi2g_temp']), 'AsusWRT WiFi 2.4G Temp', $cmd_delay);
+						$asus_wifi5g_temp_value = $this->execSSH($hostId, str_replace('eth2', $wifi5g_if, $commands['wifi5g_temp']), 'AsusWRT WiFi 5G Temp', $cmd_delay);
 						$asus_wan0_ip_value = $this->execSSH($hostId, $commands['wan0_ip'], 'AsusWRT WAN IP', $cmd_delay);
 					}
 
@@ -2747,8 +2757,8 @@ class Monitoring extends eqLogic {
 				
 				$cpu_nb = $this->execSRV($commands['cpu_nb'], 'NbCPU', true, $cmd_delay);
 
-				['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], $equipement, 'local', null, $cmd_delay);
-				['cpu_freq' => $cpu_freq, 'cpu_freq_id' => $cpu_freq_id] = $this->getCPUFreq($commands['cpu_freq'], $equipement, 'local', null, $cmd_delay);
+				['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], 'local', null, $cmd_delay);
+				['cpu_freq' => $cpu_freq, 'cpu_freq_id' => $cpu_freq_id] = $this->getCPUFreq($commands['cpu_freq'], 'local', null, $cmd_delay);
 				['cpu_temp' => $cpu_temp, 'cpu_temp_id' => $cpu_temp_id] = $this->getCPUTemp($commands['cpu_temp'], $equipement, 'local', null, $cmd_delay);
 				
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] ARMv = ' . $ARMv . ' | DistriName = ' . $distri_name_value . ' | DistriBits = ' . $distri_bits . ' | OsVersion = ' . $os_version_value);
@@ -3085,7 +3095,6 @@ class Monitoring extends eqLogic {
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-POWEROFF] Sending remote POWEROFF command');
 							} elseif ($isAsusWRT) {
 								// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
-								// $poweroffcmd = "halt -p 2>/dev/null";
 								$poweroffcmd = "halt";
 								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-POWEROFF] Sending remote POWEROFF command');
 							} else {
@@ -3108,7 +3117,6 @@ class Monitoring extends eqLogic {
 						$rebootcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -r now";
 						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-REBOOT] Running local REBOOT command');
 					} else {
-						// $rebootcmd = "timeout 3 sudo -S shutdown -r now 2>/dev/null";
 						$rebootcmd = "timeout 3 sudo -S -p '' reboot";
 						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-REBOOT] Running local REBOOT command');
 					}
@@ -3116,11 +3124,9 @@ class Monitoring extends eqLogic {
 					break;
 				case "poweroff":
 					if ($isSynology) {
-						// $poweroffcmd = 'sudo /sbin/shutdown -P now >/dev/null & /sbin/shutdown -P now >/dev/null';
 						$poweroffcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -h now";
 						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-POWEROFF] Running local POWEROFF command');
 					} else {
-						// $poweroffcmd = 'timeout 3 sudo -S shutdown -h now 2>/dev/null';
 						$poweroffcmd = "timeout 3 sudo -S -p '' poweroff";
 						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-POWEROFF] Running local POWEROFF command');
 					}

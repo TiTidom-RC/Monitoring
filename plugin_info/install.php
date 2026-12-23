@@ -97,6 +97,14 @@ function Monitoring_post_plugin_install(): void {
             $pluginDir . '/core/php/.htaccess',
             // Installation de SSH Manager par les dépendances, remplacée par le bouton de la configuration du plugin
             $pluginDir . '/core/php/Monitoringcli.php',
+            // Fichiers de développement livrés par d'anciennes versions (exclus de l'archive)
+            $pluginDir . '/.github',
+            $pluginDir . '/.vscode',
+            $pluginDir . '/tests',
+            $pluginDir . '/.gitattributes',
+            $pluginDir . '/.gitignore',
+            $pluginDir . '/CLAUDE.md',
+            $pluginDir . '/phpstan.neon.dist',
         ];
 
         $cleanupRemoved = 0;

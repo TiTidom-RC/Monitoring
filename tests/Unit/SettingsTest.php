@@ -122,6 +122,32 @@ final class SettingsTest extends MonitoringTestCase {
     }
 
     /**
+     * Ports Wi-Fi d'AsusWRT, insérés dans les commandes du relevé : mêmes règles que les cartes réseau.
+     */
+    public function testInvalidWifiPortIsRefusedWhenSaving(): void {
+        $eqLogic = self::storedEquipment(['asuswrt_wifi2g_if' => 'eth6']);
+        $eqLogic->setConfiguration('asuswrt_wifi5g_if', 'eth7; id');
+
+        $this->expectExceptionMessage('Nom de carte réseau invalide (eth7; id)');
+        $eqLogic->preSave();
+    }
+
+    public function testInvalidStoredWifiPortIsRemoved(): void {
+        $probe = self::probe('Routeur', ['asuswrt_wifi2g_if' => 'eth 1', 'asuswrt_wifi5g_if' => 'wl1.1']);
+
+        $this->assertTrue($probe->removeInvalidSettings());
+
+        $this->assertSame('', $probe->getConfiguration('asuswrt_wifi2g_if', ''));
+        $this->assertSame('wl1.1', $probe->getConfiguration('asuswrt_wifi5g_if'));
+        $this->assertSame(
+            ['[Routeur][SETTINGS] Invalid network interface name (eth 1): 1 to 15 characters among letters, digits, _ . @ - - value removed (default: eth1)'],
+            $this->logMessages('Monitoring', 'info')
+        );
+        $this->assertSame(['[Routeur] Port WiFi invalide (eth 1) retiré : la valeur par défaut (eth1) est utilisée'], array_column(\message::$messages, 'message'));
+        $this->assertFalse($probe->removeInvalidSettings());
+    }
+
+    /**
      * Équipement enregistré avec cette configuration (avant le contrôle des valeurs), puis relu pour être modifié.
      *
      * @param array<string, mixed> $configuration
