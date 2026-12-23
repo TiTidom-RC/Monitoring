@@ -89,6 +89,11 @@ final class SettingsTest extends MonitoringTestCase {
                 $e->getMessage()
             );
         }
+        $this->assertSame([
+            '[NAS] Equipment not saved: Invalid SRV timeout (abc): whole number of seconds, 0 or more, expected',
+            '[NAS] Equipment not saved: Invalid network interface name ($(id)): 1 to 15 characters among letters, digits, _ . @ -',
+            '[NAS] Equipment not saved: Invalid network interface name (eth 2): 1 to 15 characters among letters, digits, _ . @ -',
+        ], $this->logMessages('Monitoring', 'warning'));
     }
 
     public function testSaveAcceptsValidValues(): void {
@@ -96,7 +101,7 @@ final class SettingsTest extends MonitoringTestCase {
 
         $probe->preSave();
 
-        $this->addToAssertionCount(1);
+        $this->assertSame([], $this->logMessages('Monitoring', 'warning'));
     }
 
     public function testUpdateRemovesInvalidValues(): void {

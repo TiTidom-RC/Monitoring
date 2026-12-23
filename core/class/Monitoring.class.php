@@ -118,17 +118,20 @@ class Monitoring extends eqLogic {
 		$storedTimeout = is_object($stored) ? (string) $stored->getConfiguration('timeoutsrv', '') : '';
 		$storedNames = is_object($stored) ? self::configuredInterfaceNames($stored) : [];
 
-		$errors = [];
+		$errors = []; // motif pour le log, en anglais => message affiché
 		$timeout = $this->getConfiguration('timeoutsrv', '');
 		if (self::invalidTimeout($timeout) !== null && (string) $timeout !== $storedTimeout) {
-			$errors[] = sprintf(__('Timeout SRV invalide (%s) : un nombre entier de secondes, 0 ou plus, est attendu', __FILE__), $timeout);
+			$errors[(string) self::invalidTimeout($timeout)] = sprintf(__('Timeout SRV invalide (%s) : un nombre entier de secondes, 0 ou plus, est attendu', __FILE__), $timeout);
 		}
 		foreach (self::configuredInterfaceNames($this) as $name) {
 			if (self::invalidInterfaceName($name) !== null && !in_array($name, $storedNames, true)) {
-				$errors[] = sprintf(__('Nom de carte réseau invalide (%s) : 1 à 15 caractères parmi lettres, chiffres, _ . @ -', __FILE__), $name);
+				$errors[(string) self::invalidInterfaceName($name)] = sprintf(__('Nom de carte réseau invalide (%s) : 1 à 15 caractères parmi lettres, chiffres, _ . @ -', __FILE__), $name);
 			}
 		}
 		if (!empty($errors)) {
+			foreach (array_keys($errors) as $reason) {
+				log::add('Monitoring', 'warning', '[' . $this->getName() . '] Equipment not saved: ' . $reason);
+			}
 			throw new Exception(implode('<br>', $errors));
 		}
 		$this->removeInvalidSettings();
