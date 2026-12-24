@@ -246,4 +246,39 @@ final class SshManagerInstallTest extends MonitoringTestCase {
         $this->assertCount(1, $this->logMessagesContaining('SSH Manager plugin not installed', 'Monitoring', 'warning'));
         $this->assertSame([], $this->logMessages('Monitoring', 'error'));
     }
+
+    /**
+     * Page de configuration : le message « SSH Manager 2.0 minimum est nécessaire » est retiré quand elle affiche OK,
+     * quelle que soit la façon dont SSH Manager a été mis à jour ; les autres messages restent.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('configurationPages')]
+    public function testConfigurationPageRemovesTheMessageOnceSshManagerIsReady(?string $version, bool $enabled, string $status, bool $removed): void {
+        $this->sshManager($version, $enabled);
+        \message::add('Monitoring', 'SSH Manager 2.0 minimum', '', 'sshManager');
+        \message::add('Monitoring', 'Mise à jour du plugin', '', 'update');
+        \message::add('sshmanager', 'autre plugin', '', 'sshManager');
+
+        ob_start();
+        try {
+            include \JeedomCoreFake::$root . '/plugins/Monitoring/plugin_info/configuration.php';
+        } finally {
+            $page = (string) ob_get_clean();
+        }
+
+        $this->assertStringContainsString($status, $page);
+        $expected = $removed ? ['Mise à jour du plugin', 'autre plugin'] : ['SSH Manager 2.0 minimum', 'Mise à jour du plugin', 'autre plugin'];
+        $this->assertSame($expected, array_column(\message::$messages, 'message'));
+    }
+
+    /**
+     * @return array<string, array{?string, bool, string, bool}> version, activé, état affiché, message retiré
+     */
+    public static function configurationPages(): array {
+        return [
+            'prêt' => ['2.0.0', true, '{{OK}}', true],
+            'trop ancien' => ['1.2.8', true, 'Version 1.2.8', false],
+            'désactivé' => ['2.0.0', false, '{{Désactivé}}', false],
+            'absent' => [null, false, '{{Non installé}}', false],
+        ];
+    }
 }

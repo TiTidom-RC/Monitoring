@@ -64,6 +64,8 @@ if ($_sshmState['version'] === null) {
 } else {
     $_sshmStatus = '<span class="label label-success">{{OK}}</span>';
     $_sshmButton = null;
+    // Message « SSH Manager 2.0 minimum est nécessaire » (centre de messages) : plus d'objet
+    message::removeAll('Monitoring', 'sshManager');
 }
 // Canal à choisir seulement pour télécharger (absent ou trop ancien) ; déjà en 2.0 et désactivé : activation seule
 $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;

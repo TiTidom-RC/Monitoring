@@ -73,3 +73,13 @@ class plugin {
         self::$installed[$this->id] = $_state == 1;
     }
 }
+
+/**
+ * include_file et isConnect : pages du plugin affichées dans un test, avec un utilisateur connecté.
+ */
+function include_file($_folder, $_fn, $_type, $_plugin = '') {
+}
+
+function isConnect($_right = '') {
+    return true;
+}
