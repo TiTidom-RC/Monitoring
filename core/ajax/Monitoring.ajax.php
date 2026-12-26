@@ -17,7 +17,7 @@
  */
 
 try {
-    require_once dirname(__FILE__) . '/../../../../core/php/core.inc.php';
+    require_once __DIR__ . '/../../../../core/php/core.inc.php';
     include_file('core', 'authentification', 'php');
 
     if (!isConnect('admin')) {
@@ -28,22 +28,11 @@ try {
      En V3 : indiquer l'argument 'true' pour contrôler le token d'accès Jeedom
      En V4 : autoriser l'exécution d'une méthode 'action' en GET en indiquant le(s) nom(s) de(s) action(s) dans un tableau en argument
     */
-    ajax::init(array());
+    ajax::init([]);
     
-    if (init('action') == 'doMigration') {
-        try {
-            $resultMigration = Monitoring::doMigrationToV3();
-            config::save('isMigrated', '1', 'Monitoring');
-            ajax::success($resultMigration);
-        } catch (Exception $e) {
-            config::save('isMigrated', '0', 'Monitoring');
-            ajax::error(displayException($e), $e->getCode());
-        }
-    }
-
     if (init('action') == 'getHealthData') {
         $eqLogics = eqLogic::byType('Monitoring');
-        $healthData = array();
+        $healthData = [];
         
         foreach ($eqLogics as $eqLogic) {
             $type = $eqLogic->getConfiguration('localoudistant', '');
@@ -55,7 +44,7 @@ try {
                 $lastUptime = $uptimeCmd->getCollectDate();
             }
             
-            $eqData = array(
+            $eqData = [
                 'id' => $eqLogic->getId(),
                 'name' => $eqLogic->getName(),
                 'isEnable' => (int)$eqLogic->getIsEnable(),
@@ -65,8 +54,8 @@ try {
                 'sshHostName' => '',
                 'lastRefresh' => $lastUptime,
                 'cronCustom' => (int)$eqLogic->getConfiguration('pull_use_custom', 0),
-                'commands' => array()
-            );
+                'commands' => []
+            ];
             
             // Get SSH host name if distant
             if ($eqData['type'] === 'distant' && $eqData['sshHostId'] !== '') {
@@ -77,7 +66,7 @@ try {
             }
             
             // Get specific commands values by logicalId
-            $cmdLogicalIds = array(
+            $cmdLogicalIds = [
                 'sshStatus' => 'cnx_ssh',
                 'cronStatus' => 'cron_status',
                 'uptime' => 'uptime',
@@ -85,18 +74,18 @@ try {
                 'loadAvg5' => 'load_avg_5mn',
                 'loadAvg15' => 'load_avg_15mn',
                 'ip' => 'network_ip'
-            );
+            ];
             
             foreach ($cmdLogicalIds as $key => $logicalId) {
                 $cmd = $eqLogic->getCmd('info', $logicalId);
                 if (is_object($cmd)) {
-                    $eqData['commands'][$key] = array(
+                    $eqData['commands'][$key] = [
                         'id' => $cmd->getId(),
                         'value' => $cmd->execCmd(),
                         'unit' => $cmd->getUnite(),
                         'collectDate' => $cmd->getCollectDate(),
                         'valueDate' => $cmd->getValueDate()
-                    );
+                    ];
                 } else {
                     $eqData['commands'][$key] = null;
                 }
@@ -106,6 +95,13 @@ try {
         }
         
         ajax::success($healthData);
+    }
+
+    // Configuration du plugin : installer ou mettre à jour SSH Manager (canal ou branche choisi), puis l'activer
+    if (init('action') == 'installSSHManager') {
+        $message = Monitoring::installSSHManager((string) init('source'), (string) init('channel'));
+        $state = Monitoring::sshManagerState();
+        ajax::success(['message' => $message, 'source' => $state['source'], 'channel' => $state['channel']]);
     }
 
     throw new Exception(__('Aucune méthode correspondante à : ', __FILE__) . init('action'));

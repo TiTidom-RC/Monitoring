@@ -32,13 +32,15 @@ const SELECTORS = Object.freeze({
 // Liste des commandes pouvant être historisées (en constant pour performance)
 const HISTORIZED_COMMANDS = Object.freeze([
   'cron_status', 'uptime_sec', 'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn',
-  'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_available',
+  'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_shared', 'memory_available',
   'memory_free_percent', 'memory_used_percent', 'memory_available_percent',
   'swap_free_percent', 'swap_used_percent', 'swap_total', 'swap_used', 'swap_free',
   'network_tx', 'network_rx', 'hdd_total', 'hdd_used', 'hdd_free',
   'hdd_used_percent', 'hdd_free_percent', 'cpu_temp',
   'perso1', 'perso2', 'perso3', 'perso4',
   'syno_hddv2_total', 'syno_hddv2_used', 'syno_hddv2_free', 'syno_hddv2_used_percent', 'syno_hddv2_free_percent',
+  'syno_hddv3_total', 'syno_hddv3_used', 'syno_hddv3_free', 'syno_hddv3_used_percent', 'syno_hddv3_free_percent',
+  'syno_hddv4_total', 'syno_hddv4_used', 'syno_hddv4_free', 'syno_hddv4_used_percent', 'syno_hddv4_free_percent',
   'syno_hddusb_total', 'syno_hddusb_used', 'syno_hddusb_used_percent', 'syno_hddusb_free', 'syno_hddusb_free_percent',
   'syno_hddesata_total', 'syno_hddesata_used', 'syno_hddesata_used_percent', 'syno_hddesata_free', 'syno_hddesata_free_percent',
   'asus_clients_total', 'asus_clients_wifi24', 'asus_clients_wifi5', 'asus_clients_wired',
@@ -49,13 +51,13 @@ const HISTORIZED_COMMANDS = Object.freeze([
 const GREEN_TO_RED_COMMANDS = Object.freeze([
   'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn',
   'memory_used_percent', 'swap_used_percent', 'cpu_temp',
-  'hdd_used_percent', 'syno_hddv2_used_percent', 'syno_hddusb_used_percent', 'syno_hddesata_used_percent'
+  'hdd_used_percent', 'syno_hddv2_used_percent', 'syno_hddv3_used_percent', 'syno_hddv4_used_percent', 'syno_hddusb_used_percent', 'syno_hddesata_used_percent'
 ])
 
 // Commandes avec seuils rouges (bas) vers verts (haut)
 const RED_TO_GREEN_COMMANDS = Object.freeze([
   'memory_free_percent', 'swap_free_percent', 'memory_available_percent',
-  'hdd_free_percent', 'syno_hddv2_free_percent', 'syno_hddusb_free_percent', 'syno_hddesata_free_percent'
+  'hdd_free_percent', 'syno_hddv2_free_percent', 'syno_hddv3_free_percent', 'syno_hddv4_free_percent', 'syno_hddusb_free_percent', 'syno_hddesata_free_percent'
 ])
 
 // Commandes personnalisables
@@ -219,15 +221,6 @@ const handleAsusChange = function(event) {
   )
 }
 
-const handleSynoTempPath = function(event) {
-  const tempPath = document.querySelector('.syno_conf_temppath')
-  if (event.currentTarget.checked) {
-    tempPath?.seen()
-  } else {
-    tempPath?.unseen()
-  }
-}
-
 const handleLinuxTempCmd = function(event) {
   const tempCmd = document.querySelector('.linux_class_temp_cmd')
   if (event.currentTarget.checked) {
@@ -269,18 +262,15 @@ const handleLocalDistant = function(event) {
   }
 }
 
-// Event delegation pour openLocation (global, attaché une seule fois)
-if (!window.monitoringOpenLocationAttached) {
-  window.monitoringOpenLocationAttached = true
-  
-  document.addEventListener('click', (event) => {
-    const target = event.target.closest('.pluginAction[data-action=openLocation]')
-    if (target) {
-      event.preventDefault()
-      window.open(target.getAttribute('data-location'), '_blank', null)
-    }
-  })
-}
+// Délégation des clics openLocation sur document : fonction nommée, retirée puis reposée à chaque exécution du
+// script, et retirée par le Core au changement de page (registerEvent)
+document.unRegisterEvent('click', 'monitoringOpenLocation').registerEvent('click', function monitoringOpenLocation(event) {
+  const target = event.target.closest('.pluginAction[data-action=openLocation]')
+  if (target) {
+    event.preventDefault()
+    window.open(target.getAttribute('data-location'), '_blank', null)
+  }
+})
 
 function printEqLogic(_eqLogic) {
   if (!_eqLogic) return
@@ -292,8 +282,6 @@ function printEqLogic(_eqLogic) {
     asusCheckbox: document.querySelector(SELECTORS.ASUS_CHECKBOX),
     synoConf: document.querySelector(SELECTORS.SYNO_CONF),
     asusConf: document.querySelector(SELECTORS.ASUS_CONF),
-    synoTempPath: document.querySelector('.eqLogicAttr[data-l2key="syno_use_temp_path"]'),
-    synoTempPathDiv: document.querySelector('.syno_conf_temppath'),
     linuxTempCmd: document.querySelector('.eqLogicAttr[data-l2key="linux_use_temp_cmd"]'),
     linuxTempCmdDiv: document.querySelector('.linux_class_temp_cmd'),
     pullCustom: document.querySelector('.eqLogicAttr[data-l2key="pull_use_custom"]'),
@@ -336,17 +324,6 @@ function printEqLogic(_eqLogic) {
       elements.synoCheckbox?.jeeValue(0)
     } else {
       elements.asusConf?.unseen()
-    }
-  }
-  
-  if (elements.synoTempPath) {
-    elements.synoTempPath.removeEventListener('change', handleSynoTempPath)
-    elements.synoTempPath.addEventListener('change', handleSynoTempPath)
-    // Initialiser l'affichage au chargement
-    if (elements.synoTempPath.checked) {
-      elements.synoTempPathDiv?.seen()
-    } else {
-      elements.synoTempPathDiv?.unseen()
     }
   }
   
@@ -396,12 +373,10 @@ function printEqLogic(_eqLogic) {
     }
   }
   
-  // Build SSH host select
-  const buildPromise = buildSelectHost(_eqLogic.configuration.SSHHostId)
-  
-  // Toggle add/edit button based on SSH host selection
+  // Liste des hôtes : seulement avec SSH Manager 2.0 (sinon, ni liste ni script de SSH Manager, un encart à la place)
   const sshHostSelect = document.querySelector('.sshmanagerHelper[data-helper="list"]')
-  if (sshHostSelect) {
+  if (sshHostSelect && typeof window.buildSelectHost === 'function') {
+    const buildPromise = window.buildSelectHost(_eqLogic.configuration.SSHHostId)
     // Remove existing listener to avoid duplicates
     sshHostSelect.removeEventListener('change', toggleSSHButtons)
     // Attach listener
@@ -477,11 +452,7 @@ if (healthButton) {
           }
         }
       },
-      callback: function() {
-        if (typeof initModalHealthMonitoring === 'function') {
-          initModalHealthMonitoring()
-        }
-      },
+      // Initialisation par le script de la fenêtre elle-même (desktop/modal/health.monitoring.php)
       onClose: function() {
         // Clean up resources when modal is closed
         if (typeof cleanupHealthMonitoring === 'function') {

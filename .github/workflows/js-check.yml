@@ -15,9 +15,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
       - name: Check JavaScript syntax
-        run: find . -name "*.js" ! -path "./node_modules/*" -exec node --check {} \;
+        run: find . -name "*.js" ! -path "./node_modules/*" -print0 | xargs -0 -n1 node --check
