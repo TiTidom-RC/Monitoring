@@ -19,7 +19,7 @@
 
 		div.eqLogic-widget[data-eqLogic_uid="#uid#"] div.monitor-name-left {
 			display: flex;
-			flex: 0 1 auto;
+			flex: 1 1 0;
 			float: left;
 			justify-content: flex-start;
 			align-items: center;
@@ -36,7 +36,8 @@
 
 		div.eqLogic-widget[data-eqLogic_uid="#uid#"] div.widget-name.monitor-name-center {
 			display: flex;
-			flex: 1 1 auto;
+			flex: 0 1 auto;
+			min-width: 0;
 			justify-content: center;
 			text-align: center;
 			padding-left: 5px;
@@ -52,7 +53,7 @@
 
 		div.eqLogic-widget[data-eqLogic_uid="#uid#"] div.monitor-name-right {
 			display: flex;
-			flex: 0 1 auto;
+			flex: 1 1 0;
 			float: right;
 			justify-content: flex-end;
 			align-items: center;
@@ -273,6 +274,9 @@
 			 * @param {object} fallback - Fallback value if parsing fails
 			 * @returns {object} Parsed object or fallback
 			 */
+			// Texte relu dans un attribut data-* (décodé par le navigateur) puis remis dans du HTML : caractères spéciaux échappés
+			const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c])
+
 			const safeJSONParse = (jsonString, fallback = { min: '-', avg: '-', max: '-' }) => {
 				if (!jsonString || jsonString === 'undefined' || jsonString === '') return fallback
 				try {
@@ -704,12 +708,12 @@
 					// Construire le contenu (tout est valide)
 					const history = { min: dataset.synoHistoryMin || '-', avg: dataset.synoHistoryAvg || '-', max: dataset.synoHistoryMax || '-' }
 					const percentageHTML = buildPercentageHTML(
-						dataset.synoValue, dataset.synoColorLow, dataset.synoColorHigh,
-						dataset.synoLabel, dataset.synoCmdId, history, dataset.synoTendance,
-						dataset.synoPrefix, '%', true
+						escapeHtml(dataset.synoValue), dataset.synoColorLow, dataset.synoColorHigh,
+						escapeHtml(dataset.synoLabel), dataset.synoCmdId, history, dataset.synoTendance,
+						escapeHtml(dataset.synoPrefix), '%', true
 					)
 
-					iconSpan.setAttribute('title', `${dataset.synoTitle}<br><i>Date de valeur : ${dataset.synoValueDate}<br>Date de collecte : ${dataset.synoCollectDate}</i>`)
+					iconSpan.setAttribute('title', `${escapeHtml(dataset.synoTitle)}<br><i>Date de valeur : ${dataset.synoValueDate}<br>Date de collecte : ${dataset.synoCollectDate}</i>`)
 
 					// Ajouter le pourcentage dans le deuxième span
 					const percentSpan = volumeEl.querySelector('.syno-percent')
@@ -765,7 +769,7 @@
 					const el = widgetRoot.querySelector(`#${persoId}_unite#id#`)
 					if (!el) return
 
-					const value = dataset.persoValue
+					const value = escapeHtml(dataset.persoValue)
 					if (value === '') {
 						el.innerHTML = '<span></span>'
 						return
@@ -775,14 +779,14 @@
 					const low = parseFloat(dataset.persoLow)
 					const high = parseFloat(dataset.persoHigh)
 					const history = safeJSONParse(dataset.persoHistory)
-					const title = `Stats : ${dataset.persoName}<br>Min: ${history.min} | Moy : ${history.avg} | Max : ${history.max}`
+					const title = `Stats : ${escapeHtml(dataset.persoName)}<br>Min: ${history.min} | Moy : ${history.avg} | Max : ${history.max}`
 					const color = getColorStyle(val, low, high, false)
 				// Construire l'icône HTML à partir de la classe CSS (arrow-up, arrow-down, minus)
 				const tendanceStr = (dataset.persoTendance && dataset.persoTendance !== '' && !dataset.persoTendance.startsWith('#')) 
 					? ` <i style='color: var(--al-info-color) !important;' class='fas fa-${dataset.persoTendance}'></i>` 
 					: ''
 
-				el.innerHTML = `<span title="${title}" data-cmd_id="${dataset.persoCmdId}" class="value history cursor tooltips"${color}>${value}</span><span>${dataset.persoUnite}</span>${tendanceStr}`
+				el.innerHTML = `<span title="${title}" data-cmd_id="${dataset.persoCmdId}" class="value history cursor tooltips"${color}>${value}</span><span>${escapeHtml(dataset.persoUnite)}</span>${tendanceStr}`
 				} catch (e) {
 					console.error('[Monitoring] Error in initPerso for', container.dataset?.persoId || 'unknown', ':', e)
 				}

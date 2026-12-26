@@ -16,9 +16,125 @@
  * along with Jeedom. If not, see <http://www.gnu.org/licenses/>.
  */
 
-require_once dirname(__FILE__) . '/../../../core/php/core.inc.php';
+require_once __DIR__ . '/../../../core/php/core.inc.php';
 
-function Monitoring_install() {
+/**
+ * Anciennes unités des commandes converties, puis ménage dans les répertoires du plugin.
+ *
+ * Appelée par le Core après chaque installation ou mise à jour du plugin, même désactivé, avant Monitoring_install ou
+ * Monitoring_update. N'utilise pas la classe Monitoring : le Core ne la charge pas quand le plugin est désactivé.
+ */
+function Monitoring_post_plugin_install(): void {
+    foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
+        try {
+            // Convert Unite 'o' to 'Mo' for Network TX/RX
+            // Convert Unite from 'Ko' to 'Mo' for HDD and Swap
+            $_cmdArray = [
+                'hdd_total',
+                'hdd_used',
+                'hdd_free',
+
+                'swap_total',
+                'swap_used',
+                'swap_free',
+
+                'syno_hddv2_total',
+                'syno_hddv2_used',
+                'syno_hddv2_free',
+
+                'syno_hddv3_total',
+                'syno_hddv3_used',
+                'syno_hddv3_free',
+
+                'syno_hddv4_total',
+                'syno_hddv4_used',
+                'syno_hddv4_free',
+
+                'syno_hddusb_total',
+                'syno_hddusb_used',
+                'syno_hddusb_free',
+
+                'syno_hddesata_total',
+                'syno_hddesata_used',
+                'syno_hddesata_free',
+
+                'memory_total',
+                'memory_used',
+                'memory_free',
+                'memory_buffcache',
+                'memory_available',
+
+                'network_tx',
+                'network_rx',
+            ];
+            foreach ($_cmdArray as $_cmdNet) {
+                $_cmdNet = $Monitoring->getCmd(null, $_cmdNet);
+                if (is_object($_cmdNet) && in_array($_cmdNet->getUnite(), ['octets', 'Ko'])) {
+                    $_cmdNet->setUnite('Mo');
+                    $_cmdNet->save();
+                }
+            }
+        } catch (\Throwable $e) {
+            log::add('Monitoring', 'error', '[' . $Monitoring->getName() . '][UPDATE] Command units not converted (error: ' . $e->getMessage() . ')');
+        }
+    }
+
+    /* Ménage dans les répertoires du plugin */
+    $pluginDir = dirname(__DIR__);
+    try {
+        $pathsToRemove = [
+            // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
+            $pluginDir . '/ressources',
+            $pluginDir . '/mobile',
+            $pluginDir . '/core/img',
+            $pluginDir . '/resources',
+            $pluginDir . '/vendor',
+            $pluginDir . '/plugin_info/packages.json',
+            $pluginDir . '/desktop/js/panel.js',
+            $pluginDir . '/desktop/php/panel.php',
+            $pluginDir . '/composer.json',
+            $pluginDir . '/composer.lock',
+            $pluginDir . '/core/php/.htaccess',
+            // Installation de SSH Manager par les dépendances, remplacée par le bouton de la configuration du plugin
+            $pluginDir . '/core/php/Monitoringcli.php',
+            // Fichiers de développement livrés par d'anciennes versions (exclus de l'archive)
+            $pluginDir . '/.github',
+            $pluginDir . '/.vscode',
+            $pluginDir . '/tests',
+            $pluginDir . '/.gitattributes',
+            $pluginDir . '/.gitignore',
+            $pluginDir . '/CLAUDE.md',
+            $pluginDir . '/README.md',
+            $pluginDir . '/phpstan.neon.dist',
+        ];
+
+        $cleanupRemoved = 0;
+        $cleanupErrors = 0;
+        foreach ($pathsToRemove as $path) {
+            if (file_exists($path)) {
+                $output = [];
+                $returnVar = 0;
+                exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
+                if ($returnVar !== 0) {
+                    $cleanupErrors++;
+                    log::add('Monitoring', 'warning', '[CLEANUP_KO] Cannot remove "' . $path . '" (exit code ' . $returnVar . ', error: ' . implode(' ', $output) . ')');
+                } else {
+                    $cleanupRemoved++;
+                    log::add('Monitoring', 'info', '[CLEANUP_OK] Path removed: ' . $path);
+                }
+            }
+        }
+        $cleanupSummary = count($pathsToRemove) . ' path(s) checked, ' . $cleanupRemoved . ' removed';
+        if ($cleanupErrors > 0) {
+            $cleanupSummary .= ', ' . $cleanupErrors . ' error(s)';
+        }
+        log::add('Monitoring', 'debug', '[CLEANUP] ' . $cleanupSummary);
+    } catch (Exception $e) {
+        log::add('Monitoring', 'warning', '[CLEANUP_KO] Cleanup failed (error: ' . $e->getMessage() . ')');
+    }
+}
+
+function Monitoring_install(): void {
     // Get Plugin Version from plugin_info/info.json
     $pluginVersion = Monitoring::getPluginVersion();
     config::save('pluginVersion', $pluginVersion, 'Monitoring');
@@ -28,7 +144,7 @@ function Monitoring_install() {
     config::save('pluginBranch', $pluginBranch, 'Monitoring');
 
     message::removeAll('Monitoring', 'install');
-    message::add('Monitoring', 'Installation du plugin Monitoring :: v' . $pluginVersion, null, 'install');
+    message::add('Monitoring', sprintf(__('Activation du plugin Monitoring (version %s)', __FILE__), $pluginVersion), '', 'install');
 
     $cron = cron::byClassAndFunction('Monitoring', 'pull');
     if (!is_object($cron)) {
@@ -65,7 +181,7 @@ function Monitoring_install() {
     }
 }
 
-function Monitoring_update() {
+function Monitoring_update(): void {
     $pluginVersion = Monitoring::getPluginVersion();
     config::save('pluginVersion', $pluginVersion, 'Monitoring');
 
@@ -73,26 +189,9 @@ function Monitoring_update() {
     $pluginBranch = Monitoring::getPluginBranch();
     config::save('pluginBranch', $pluginBranch, 'Monitoring');
 
-    // Check Version of the plugin
-    log::add('Monitoring', 'debug', '[UPDATE_CHECK] Vérification des versions :: ' . jeedom::version() . ' vs ' . '4.4' . ' :: ' . version_compare(jeedom::version(), '4.4'));
-    if (version_compare(jeedom::version(), '4.4', '<')) {
-        if (config::byKey('disableUpdateMsg', 'Monitoring', '0') == '0') {
-            message::removeAll('Monitoring');
-            message::add('Monitoring', 'Mise à jour du plugin Monitoring :: v' . $pluginVersion, 'update');    
-        }
-        event::add('jeedom::alert', array(
-            'level' => 'danger',
-            'title' => __('[Plugin :: Monitoring] Attention - Version Jeedom !', __FILE__),
-            'message' => __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4".<br />Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités.<br /><br />En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__),
-        ));
-        // message::add('Monitoring', __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4".<br /><br />Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités.<br /><br />En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__), 'update');
-        log::add('Monitoring', 'warning', __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4". Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités. En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__));
-    }
-    else {
-        if (config::byKey('disableUpdateMsg', 'Monitoring', '0') == '0') {
-            message::removeAll('Monitoring');
-            message::add('Monitoring', 'Mise à jour du plugin Monitoring :: v' . $pluginVersion, 'update');
-        }
+    if (config::byKey('disableUpdateMsg', 'Monitoring', '0') == '0') {
+        message::removeAll('Monitoring', 'update');
+        message::add('Monitoring', sprintf(__('Mise à jour du plugin Monitoring (version %s)', __FILE__), $pluginVersion), '', 'update');
     }
 
     // Check Cron(s)
@@ -128,109 +227,57 @@ function Monitoring_update() {
         config::save('configPullLocal', '0', 'Monitoring');
     }
 
+    $hasRemote = false;
+    /** @var Monitoring $Monitoring */
     foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
+        // Équipement distant, même désactivé : gardé, il aura besoin de SSH Manager
+        if ($Monitoring->getConfiguration('localoudistant') == 'distant') {
+            $hasRemote = true;
+        }
+
+        // Délai ou nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde : retiré
+        if ($Monitoring->removeInvalidSettings()) {
+            $Monitoring->save();
+        }
+
         // Init Pull Use Custom
         if ($Monitoring->getConfiguration('pull_use_custom') == '') {
             $Monitoring->setConfiguration('pull_use_custom', '0');
             $Monitoring->save();
         }
 
-        // Convert Unite 'o' to 'Mo' for Network TX/RX
-        // Convert Unite from 'Ko' to 'Mo' for HDD and Swap
-        $_cmdArray = [
-            'hdd_total',
-            'hdd_used',
-            'hdd_free',
-
-            'swap_total',
-            'swap_used',
-            'swap_free',
-
-            'syno_hddv2_total',
-            'syno_hddv2_used',
-            'syno_hddv2_free',
-
-            'syno_hddv3_total',
-            'syno_hddv3_used',
-            'syno_hddv3_free',
-
-            'syno_hddv4_total',
-            'syno_hddv4_used',
-            'syno_hddv4_free',
-
-            'syno_hddusb_total',
-            'syno_hddusb_used',
-            'syno_hddusb_free',
-
-            'syno_hddesata_total',
-            'syno_hddesata_used',
-            'syno_hddesata_free',
-
-            'memory_total',
-            'memory_used',
-            'memory_free',
-            'memory_buffcache',
-            'memory_available',
-
-            'network_tx',
-            'network_rx',
-        ];
-        foreach ($_cmdArray as $_cmdNet) {
-            $_cmdNet = $Monitoring->getCmd(null, $_cmdNet);
-            if (is_object($_cmdNet) && in_array($_cmdNet->getUnite(), ['octets', 'Ko'])) {
-                $_cmdNet->setUnite('Mo');
-                $_cmdNet->save();
+        // Commandes manquantes de l'équipement (nouvelles commandes du plugin) : créées par createCommands() seule, sans
+        // sauvegarde (ni postSave, ni relevé) ; les commandes existantes restent telles quelles ; une erreur ne concerne
+        // que cet équipement
+        try {
+            foreach ($Monitoring->createCommands() as $logicalId) {
+                log::add('Monitoring', 'info', '[' . $Monitoring->getName() . '][UPDATE] Command created: ' . $logicalId);
             }
+        } catch (\Throwable $e) {
+            log::add('Monitoring', 'error', '[' . $Monitoring->getName() . '][UPDATE] Commands not created (error: ' . Monitoring::maskSecrets($e->getMessage()) . ')');
         }
     }
 
-    /* Ménage dans les répertoires du plugin */
-    $pluginDir = dirname(__DIR__);
-    try {
-        $pathsToRemove = array(
-            // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
-            $pluginDir . '/ressources',
-            $pluginDir . '/mobile',
-            $pluginDir . '/core/img',
-            $pluginDir . '/resources',
-            $pluginDir . '/vendor',
-            $pluginDir . '/plugin_info/packages.json',
-            $pluginDir . '/desktop/js/panel.js',
-            $pluginDir . '/desktop/php/panel.php',
-            $pluginDir . '/composer.json',
-            $pluginDir . '/composer.lock',
-            $pluginDir . '/core/php/.htaccess',
+    // Équipement distant sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis la
+    // configuration du plugin, jamais automatiquement
+    // Seul l'ancien message « SSH Manager 2.0 minimum est nécessaire » (identifiant sshManager) est retiré, puis remis
+    // s'il manque encore
+    message::removeAll('Monitoring', 'sshManager');
+    $sshManagerMissing = Monitoring::sshManagerMissing();
+    if ($hasRemote && $sshManagerMissing !== null) {
+        log::add('Monitoring', 'warning', '[UPDATE] Remote equipment found: ' . $sshManagerMissing . ' (install it from the plugin configuration)');
+        message::add(
+            'Monitoring',
+            __('SSH Manager 2.0 minimum est nécessaire pour les équipements distants : installez-le, mettez-le à jour ou activez-le depuis la configuration du plugin Monitoring', __FILE__),
+            '<a href="/index.php?v=d&p=plugin&id=Monitoring">' . __('Configuration', __FILE__) . '</a>',
+            'sshManager'
         );
-
-        $cleanupRemoved = 0;
-        $cleanupErrors = 0;
-        foreach ($pathsToRemove as $path) {
-            if (file_exists($path)) {
-                $output = array();
-                $returnVar = 0;
-                exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
-                if ($returnVar !== 0) {
-                    $cleanupErrors++;
-                    log::add('Monitoring', 'warning', '[CLEANUP_KO] Echec suppression "' . $path . '" (Code: ' . $returnVar . ') : ' . implode(' ', $output));
-                } else {
-                    $cleanupRemoved++;
-                    log::add('Monitoring', 'info', '[CLEANUP_OK] Chemin supprimé : ' . $path);
-                }
-            }
-        }
-        $cleanupSummary = count($pathsToRemove) . ' chemin(s) vérifié(s), ' . $cleanupRemoved . ' supprimé(s)';
-        if ($cleanupErrors > 0) {
-            $cleanupSummary .= ', ' . $cleanupErrors . ' erreur(s)';
-        }
-        log::add('Monitoring', 'debug', '[CLEANUP] ' . $cleanupSummary);
-    } catch (Exception $e) {
-        log::add('Monitoring', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . $e->getMessage());
     }
 }
 
-function Monitoring_remove() {
+function Monitoring_remove(): void {
     foreach (eqLogic::byType('Monitoring', false) as $Monitoring) {
-        $cron = cron::byClassAndFunction('Monitoring', 'pullCustom', array('Monitoring_Id' => intval($Monitoring->getId())));
+        $cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => (int) $Monitoring->getId()]);
         if (is_object($cron)) {
             $cron->remove();
         }
