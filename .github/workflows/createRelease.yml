@@ -1,0 +1,30 @@
+name: Create Release
+
+# Release vX.Y.Z de la version d'info.json à chaque arrivée sur la branche stable, déplacée si le numéro n'a pas changé
+on:
+  push:
+    branches: [master, main]
+
+permissions:
+  contents: write
+
+concurrency: create-release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create or move the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .pluginVersion plugin_info/info.json)
+          name=$(jq -er .name plugin_info/info.json)
+          changelog=$(jq -er .changelog plugin_info/info.json | sed 's/#language#/fr_FR/')
+          if gh release view "v$version" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/v$version" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh release create "v$version" --target "$GITHUB_SHA" --title "$name $version" --notes "[Changelog]($changelog)"
+          fi

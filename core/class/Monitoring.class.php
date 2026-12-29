@@ -20,22 +20,36 @@
 require_once __DIR__  . '/../../../../core/php/core.inc.php';
 
 class Monitoring extends eqLogic {
+	/**
+	 * Volumes Synology relevés en plus du volume principal, chacun activé par une case de l'équipement : volume =>
+	 * [clé de configuration, nom de la commande relevée, nom dans le log de la mise en forme]. Commande du relevé :
+	 * « syno_<volume> » de getCommands() ; commandes de l'équipement : « syno_<volume> », « syno_<volume>_total »…
+	 */
+	private const SYNO_VOLUMES = [
+		'hddv2' => ['synologyv2', 'SynoHDDv2', 'Syno HDDv2'],
+		'hddv3' => ['synologyv3', 'SynoHDDv3', 'Syno HDDv3'],
+		'hddv4' => ['synologyv4', 'SynoHDDv4', 'Syno HDDv4'],
+		'hddusb' => ['synologyusb', 'SynoHDDUSB', 'Syno HDDUSB'],
+		'hddesata' => ['synologyesata', 'SynoHDDeSATA', 'Syno HDDeSATA'],
+	];
 
-	public function decrypt() {
-		$this->setConfiguration('user', utils::decrypt($this->getConfiguration('user')));
-		$this->setConfiguration('password', utils::decrypt($this->getConfiguration('password')));
-		$this->setConfiguration('ssh-key', utils::decrypt($this->getConfiguration('ssh-key')));
-		$this->setConfiguration('ssh-passphrase', utils::decrypt($this->getConfiguration('ssh-passphrase')));
-	}
-	
-	public function encrypt() {
-		$this->setConfiguration('user', utils::encrypt($this->getConfiguration('user')));
-		$this->setConfiguration('password', utils::encrypt($this->getConfiguration('password')));
-		$this->setConfiguration('ssh-key', utils::encrypt($this->getConfiguration('ssh-key')));
-		$this->setConfiguration('ssh-passphrase', utils::encrypt($this->getConfiguration('ssh-passphrase')));
-	}
+	/**
+	 * Valeur d'une clé des fichiers /etc/*-release (sprintf : motif de la ligne, comme '^PRETTY_NAME'), sans guillemets ;
+	 * première ligne trouvée seulement (une seule valeur si plusieurs fichiers ont la clé). Détection du système distant
+	 * et getCommands().
+	 */
+	private const RELEASE_COMMAND = "awk -F'=' '/%s/ { gsub(/\"/, \"\", $2); print $2; exit }' /etc/*-release";
 
-	public static function getConfigForCommunity() {
+	/** Canaux publiés de SSH Manager, par source de mise à jour : canaux du Market, branches GitHub */
+	private const SSHMANAGER_CHANNELS = ['market' => ['stable', 'beta'], 'github' => ['master', 'beta']];
+
+	/** Version minimale de SSH Manager (version du plugin, dans son info.json) */
+	private const SSHMANAGER_MIN_VERSION = '2.0';
+
+	/** @var array<int|string, true> équipements dont le délai invalide a déjà été signalé (localTimeout) */
+	private static array $_invalidTimeoutLogged = [];
+
+	public static function getConfigForCommunity(): string {
 
 		$isSSHMExist = class_exists('sshmanager');
 
@@ -65,93 +79,352 @@ class Monitoring extends eqLogic {
 		return $CommunityInfo;
 	}
 
-	public static function doMigrationToV3() {
-		if (class_exists('sshmanager')) {
-			log::add('Monitoring', 'info', __('[MIGRATION] Début de la migration vers la v3.0', __FILE__));
-		
-			// Récupération de tous les équipements de type Monitoring
-			$eqLogics = eqLogic::byType('Monitoring');
-			$nbMigrated = 0;
-			foreach ($eqLogics as $eqLogic) {
-				log::add('Monitoring', 'debug', __('[MIGRATION] Equipement :: ', __FILE__) . $eqLogic->getName());
-				$oldConfLocalOrRemote = $eqLogic->getConfiguration('maitreesclave');
-				if ($oldConfLocalOrRemote == 'deporte' || $oldConfLocalOrRemote == 'deporte-key') {
-					log::add('Monitoring', 'info', __('[MIGRATION] Equipement Distant :: ', __FILE__) . $eqLogic->getName() . ' :: Migration en cours');
-					try {
-						$sshManager = new sshmanager();
-						$sshManager->setEqType_name('sshmanager');
-						$sshManager->setName($eqLogic->getName() . ' - SSH');
-						$sshManager->setIsEnable($eqLogic->getIsEnable());
-						$sshManager->setIsVisible(false);
-						$sshManager->setObject_id($eqLogic->getObject_id());
-						$sshManager->setConfiguration('host', $eqLogic->getConfiguration('addressip'));
-						$sshManager->setConfiguration('port', $eqLogic->getConfiguration('portssh'));
-						$sshManager->setConfiguration('username', $eqLogic->getConfiguration('user'));
-						$sshManager->setConfiguration('password', $eqLogic->getConfiguration('password'));
-						$sshManager->setConfiguration('ssh-key', $eqLogic->getConfiguration('ssh-key'));
-						$sshManager->setConfiguration('ssh-passphrase', $eqLogic->getConfiguration('ssh-passphrase'));
-						$sshManager->setConfiguration('timeout', $eqLogic->getConfiguration('timeoutssh'));
-						$sshManager->setConfiguration('auth-method', $eqLogic->getConfiguration('maitreesclave') == 'deporte' ? 'password' : 'ssh-key');
-						$sshManager->save();
-						$nbMigrated++;
-						message::add('Monitoring', __('Equipement Distant :: ', __FILE__) . $eqLogic->getName() . ' :: Migration OK', 'migration');
-						log::add('Monitoring', 'info', __('[MIGRATION] Equipement Distant :: ', __FILE__) . $eqLogic->getName() . ' :: Migration OK');
-					} catch (Exception $e) {
-						log::add('Monitoring', 'error', __('[MIGRATION] Erreur lors de la migration de l\'équipement :: ', __FILE__) . $eqLogic->getName() . ' :: ' . $e->getMessage());
-					}
-				}
-			}
-			log::add('Monitoring', 'info', __('[MIGRATION] Fin de la migration vers la v3.0', __FILE__) . ' :: ' . $nbMigrated . ' équipement(s) migré(s)');
-			return ('Migration vers la v3.0 terminée :: ' . $nbMigrated . ' équipement(s) migré(s)');
-		} else {
-			throw new Exception(__('Le plugin SSH Manager n\'est pas actif !', __FILE__));
+	/**
+	 * Délai des commandes locales (« Timeout SRV ») : un nombre entier de secondes, 0 ou plus (0 : sans délai), ou vide
+	 * (30 s par défaut). Valeur insérée dans chaque commande locale.
+	 *
+	 * @return string|null motif du refus (journal, en anglais), null si la valeur est valide
+	 */
+	public static function invalidTimeout(int|string $value): ?string {
+		if ($value === '' || (is_int($value) ? $value >= 0 : preg_match('/^\d+$/', $value) === 1)) {
+			return null;
 		}
+		return sprintf('Invalid SRV timeout (%s): whole number of seconds, 0 or more, expected', $value);
 	}
 
-	public static function dependancy_install() {
-		$_logName = __CLASS__ . '_update';
-		config::save('lastDependancyInstallTime', date('Y-m-d H:i:s'), plugin::byId('Monitoring')->getId());
+	/** Ports Wi-Fi d'AsusWRT (2,4 et 5 GHz) : clé de configuration => port utilisé si elle est vide */
+	private const ASUSWRT_WIFI_PORTS = ['asuswrt_wifi2g_if' => 'eth1', 'asuswrt_wifi5g_if' => 'eth2'];
 
-		log::add($_logName, 'info', __('[DEP-INSTALL] >>>> Début des dépendances <<<<', __FILE__));
+	/**
+	 * Nom d'une carte réseau : 1 à 15 caractères (longueur maximale sous Linux et FreeBSD) parmi lettres, chiffres,
+	 * « _ », « . », « @ » et « - ». Nom inséré dans les commandes de relevé.
+	 *
+	 * @return string|null motif du refus (journal, en anglais), null si le nom est valide
+	 */
+	public static function invalidInterfaceName(string $name): ?string {
+		if (preg_match('/^[A-Za-z0-9_.@-]{1,15}$/', $name) === 1) {
+			return null;
+		}
+		return sprintf('Invalid network interface name (%s): 1 to 15 characters among letters, digits, _ . @ -', $name);
+	}
+
+	/**
+	 * Délai ou nom de carte réseau invalide : saisi à cette sauvegarde, il est refusé ; déjà enregistré (avant leur
+	 * contrôle), il est retiré. Le Core sauvegarde chaque équipement quand il le réactive avec le plugin, et ignore un
+	 * refus : l'équipement resterait désactivé.
+	 */
+	public function preSave(): void {
+		$stored = eqLogic::byId($this->getId());
+		$storedTimeout = is_object($stored) ? (string) $stored->getConfiguration('timeoutsrv', '') : '';
+		$storedNames = is_object($stored) ? self::configuredInterfaceNames($stored) : [];
+
+		$errors = []; // motif pour le log, en anglais => message affiché
+		$timeout = $this->getConfiguration('timeoutsrv', '');
+		if (self::invalidTimeout($timeout) !== null && (string) $timeout !== $storedTimeout) {
+			$errors[(string) self::invalidTimeout($timeout)] = sprintf(__('Timeout SRV invalide (%s) : un nombre entier de secondes, 0 ou plus, est attendu', __FILE__), $timeout);
+		}
+		foreach (self::configuredInterfaceNames($this) as $name) {
+			if (self::invalidInterfaceName($name) !== null && !in_array($name, $storedNames, true)) {
+				$errors[(string) self::invalidInterfaceName($name)] = sprintf(__('Nom de carte réseau invalide (%s) : 1 à 15 caractères parmi lettres, chiffres, _ . @ -', __FILE__), $name);
+			}
+		}
+		if (!empty($errors)) {
+			foreach (array_keys($errors) as $reason) {
+				log::add('Monitoring', 'warning', '[' . $this->getName() . '] Equipment not saved: ' . $reason);
+			}
+			throw new Exception(implode('<br>', $errors));
+		}
+		$this->removeInvalidSettings();
+	}
+
+	/**
+	 * Retire un délai ou un nom de carte réseau invalide enregistré avant leur contrôle à la sauvegarde (à la mise à jour
+	 * du plugin, sinon à la sauvegarde suivante) ; chaque valeur retirée est journalisée et signalée dans le centre de
+	 * messages.
+	 *
+	 * @return bool true si la configuration a changé (à sauvegarder)
+	 */
+	public function removeInvalidSettings(): bool {
+		$changed = false;
+		$timeout = $this->getConfiguration('timeoutsrv', '');
+		if (self::invalidTimeout($timeout) !== null) {
+			$this->setConfiguration('timeoutsrv', '');
+			log::add('Monitoring', 'info', '[' . $this->getName() . '][SETTINGS] ' . self::invalidTimeout($timeout) . ' - value removed (default: 30 s)');
+			message::add('Monitoring', sprintf(__('[%s] Timeout SRV invalide (%s) retiré : la valeur par défaut (30 s) est utilisée', __FILE__), $this->getName(), $timeout));
+			$changed = true;
+		}
+		$networkCard = trim($this->getConfiguration('cartereseauautre', ''));
+		if ($networkCard !== '' && self::invalidInterfaceName($networkCard) !== null) {
+			$this->setConfiguration('cartereseauautre', '');
+			if ($this->getConfiguration('cartereseau') == 'netautre') {
+				$this->setConfiguration('cartereseau', 'netauto');
+			}
+			log::add('Monitoring', 'info', '[' . $this->getName() . '][SETTINGS] ' . self::invalidInterfaceName($networkCard) . ' - value removed (network interface detected automatically)');
+			message::add('Monitoring', sprintf(__('[%s] Nom de carte réseau invalide (%s) retiré : la carte est détectée automatiquement', __FILE__), $this->getName(), $networkCard));
+			$changed = true;
+		}
+		$names = self::interfaceNames($this->getConfiguration('multi_if_list', ''));
+		$validNames = array_values(array_filter($names, fn(string $name) => self::invalidInterfaceName($name) === null));
+		if (count($validNames) !== count($names)) {
+			foreach (array_diff($names, $validNames) as $name) {
+				log::add('Monitoring', 'info', '[' . $this->getName() . '][SETTINGS] ' . self::invalidInterfaceName($name) . ' - removed from additional network interfaces');
+				message::add('Monitoring', sprintf(__('[%s] Nom de carte réseau invalide (%s) retiré des cartes réseau supplémentaires', __FILE__), $this->getName(), $name));
+			}
+			$this->setConfiguration('multi_if_list', implode(', ', $validNames));
+			$changed = true;
+		}
+		foreach (self::ASUSWRT_WIFI_PORTS as $key => $default) {
+			$port = trim($this->getConfiguration($key, ''));
+			if ($port !== '' && self::invalidInterfaceName($port) !== null) {
+				$this->setConfiguration($key, '');
+				log::add('Monitoring', 'info', '[' . $this->getName() . '][SETTINGS] ' . self::invalidInterfaceName($port) . ' - value removed (default: ' . $default . ')');
+				message::add('Monitoring', sprintf(__('[%s] Port WiFi invalide (%s) retiré : la valeur par défaut (%s) est utilisée', __FILE__), $this->getName(), $port, $default));
+				$changed = true;
+			}
+		}
+		return $changed;
+	}
+
+	/**
+	 * Noms de cartes réseau saisis dans la configuration d'un équipement : la carte principale, les supplémentaires, puis les
+	 * ports Wi-Fi d'AsusWRT.
+	 *
+	 * @return list<string>
+	 */
+	private static function configuredInterfaceNames(eqLogic $eqLogic): array {
+		$names = self::interfaceNames($eqLogic->getConfiguration('multi_if_list', ''));
+		$networkCard = trim($eqLogic->getConfiguration('cartereseauautre', ''));
+		if ($networkCard !== '') {
+			array_unshift($names, $networkCard);
+		}
+		foreach (array_keys(self::ASUSWRT_WIFI_PORTS) as $key) {
+			$port = trim($eqLogic->getConfiguration($key, ''));
+			if ($port !== '') {
+				$names[] = $port;
+			}
+		}
+		return $names;
+	}
+
+	/**
+	 * Noms des cartes réseau supplémentaires, séparés par des virgules.
+	 *
+	 * @return list<string>
+	 */
+	private static function interfaceNames(string $list): array {
+		return array_values(array_filter(array_map('trim', explode(',', $list)), fn(string $name) => $name !== ''));
+	}
+
+	/**
+	 * SSH Manager 2.0 installé et activé, nécessaire aux équipements distants.
+	 *
+	 * @return string|null motif (journal, en anglais) s'il manque (absent, non activé, version antérieure à la 2.0), sinon null
+	 */
+	public static function sshManagerMissing(): ?string {
 		try {
-			$result = shell_exec('php ' . __DIR__ . '/../php/Monitoringcli.php' . ' depinstall ' . $_logName . ' 2>&1 &');
-			if (!empty($result)) {
-				log::add($_logName, 'debug', __('[DEP-INSTALL] Résultat des dépendances :: ', __FILE__) . $result);
-			}
-		} catch (Exception $e) {
-			log::add($_logName, 'error', __('[DEP-INSTALL] Erreur lors de l\'installation des dépendances :: ', __FILE__) . $e->getMessage());
+			$plugin = plugin::byId('sshmanager');
+		} catch (\Throwable) {
+			return 'SSH Manager plugin not installed';
 		}
-        return array('log' => log::getPathToLog($_logName));
-    }
-
-	public static function dependancy_info() {
-        $_logName = __CLASS__ . '_update';
-
-		$return = array();
-		$return['log'] = log::getPathToLog($_logName);
-		$return['progress_file'] = jeedom::getTmpFolder(__CLASS__) . '/dependency';
-		if (file_exists(jeedom::getTmpFolder(__CLASS__) . '/dependency')) {
-			$return['state'] = 'in_progress';
-		} else {
-			try {
-				$_plugin = plugin::byId('sshmanager');
-				if (!$_plugin->isActive()) {
-					log::add($_logName, 'error', __('[DEP-INFO] Le plugin SSHManager n\'est pas activé !', __FILE__));
-					$return['state'] = 'nok';
-				} else {
-					log::add($_logName, 'info', __('[DEP-INFO] Vérification des dépendances :: OK', __FILE__));
-					$return['state'] = 'ok';
-				}
-			} catch (Exception $e) {
-				log::add($_logName, 'debug', '[DEP-INFO] ' . $e->getMessage());
-				log::add($_logName, 'error', __('[DEP-INFO] Le plugin SSHManager n\'est pas installé !', __FILE__));
-				$return['state'] = 'nok';
-			}
+		if (!$plugin->isActive()) {
+			return 'SSH Manager plugin not enabled';
 		}
-		return $return;
+		// Version des méthodes publiques de SSH Manager (contrat), absente avant la 2.0
+		if (!class_exists('sshmanager') || !defined('sshmanager::VERSION') || sshmanager::VERSION < 2) {
+			return sprintf('SSH Manager 2.0 or later required (installed version: %s)', config::byKey('pluginVersion', 'sshmanager', 'N/A'));
+		}
+		return null;
 	}
 
-	public static function pull() {
+	/**
+	 * SSH Manager tel qu'il est installé (configuration du plugin) : version lue dans son info.json (après une mise à
+	 * jour, la classe déjà chargée garderait l'ancienne), activation, source et canal de son entrée de mise à jour.
+	 *
+	 * @return array{version: ?string, enabled: bool, source: ?string, channel: ?string} version null : non installé
+	 */
+	public static function sshManagerState(): array {
+		$file = __DIR__ . '/../../../sshmanager/plugin_info/info.json';
+		$info = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+		$version = is_array($info) && is_string($info['pluginVersion'] ?? null) ? $info['pluginVersion'] : null;
+		try {
+			$enabled = $version !== null && plugin::byId('sshmanager')->isActive();
+		} catch (\Throwable) {
+			$enabled = false;
+		}
+		$update = update::byLogicalId('sshmanager');
+		return [
+			'version' => $version,
+			'enabled' => $enabled,
+			'source' => is_object($update) ? (string) $update->getSource() : null,
+			'channel' => is_object($update) ? (string) $update->getConfiguration('version', 'stable') : null,
+		];
+	}
+
+	/**
+	 * Entrée du centre de mises à jour qui donne le compte et le jeton GitHub de SSH Manager : celle de SSH Manager s'il
+	 * est installé depuis GitHub, sinon celle de Monitoring s'il l'est.
+	 */
+	private static function sshManagerGithubAccount(): ?update {
+		foreach (['sshmanager', __CLASS__] as $logicalId) {
+			$update = update::byLogicalId($logicalId);
+			if (is_object($update) && $update->getSource() === 'github' && (string) $update->getConfiguration('user') !== '') {
+				return $update;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Sources proposées pour installer SSH Manager : le Market toujours, GitHub seulement si SSH Manager ou Monitoring en
+	 * vient déjà (leur compte et leur jeton sont repris ; sinon, ajout manuel de SSH Manager depuis Jeedom).
+	 *
+	 * @return list<string>
+	 */
+	public static function sshManagerSources(): array {
+		return self::sshManagerGithubAccount() !== null ? ['market', 'github'] : ['market'];
+	}
+
+	/**
+	 * Source et canal proposés dans la configuration du plugin : ceux de SSH Manager s'il est installé (toute branche
+	 * GitHub), sinon ceux de Monitoring s'ils sont publiés (Market stable ou beta, GitHub master ou beta) ; à défaut, le
+	 * canal stable du Market, ou une branche GitHub à saisir.
+	 *
+	 * @return array{source: string, channel: string}
+	 */
+	public static function sshManagerDefaults(): array {
+		$sources = self::sshManagerSources();
+		$entries = array_values(array_filter([update::byLogicalId('sshmanager'), update::byLogicalId(__CLASS__)], 'is_object'));
+		$source = 'market';
+		foreach ($entries as $entry) {
+			if (in_array($entry->getSource(), $sources, true)) {
+				$source = (string) $entry->getSource();
+				break;
+			}
+		}
+		foreach ($entries as $entry) {
+			$channel = (string) $entry->getConfiguration('version', 'stable');
+			$published = $entry->getLogicalId() === 'sshmanager' || in_array($channel, self::SSHMANAGER_CHANNELS[$source], true);
+			if ($entry->getSource() === $source && $published && self::invalidSshManagerChannel($source, $channel) === null) {
+				return ['source' => $source, 'channel' => $channel];
+			}
+		}
+		return ['source' => $source, 'channel' => $source === 'market' ? 'stable' : ''];
+	}
+
+	/**
+	 * Canal de SSH Manager pour une source : canal du Market (stable, beta) ou nom de branche GitHub.
+	 *
+	 * @return string|null motif du refus (journal, en anglais), null si le canal est valide
+	 */
+	private static function invalidSshManagerChannel(string $source, string $channel): ?string {
+		if ($source === 'market') {
+			return in_array($channel, self::SSHMANAGER_CHANNELS['market'], true) ? null : sprintf('Invalid Market channel (%s): stable or beta expected', $channel);
+		}
+		if ($source === 'github') {
+			return preg_match('#^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$#', $channel) === 1 ? null : sprintf('Invalid GitHub branch (%s)', $channel);
+		}
+		return sprintf('Unknown source (%s)', $source);
+	}
+
+	/**
+	 * Bouton de la configuration du plugin : installe SSH Manager, ou le met à jour s'il est antérieur à la 2.0, depuis la
+	 * source et le canal choisis (voir sshManagerSources), puis l'active (déjà en 2.0 : activé seulement). La requête
+	 * attend la fin de l'installation, comme l'installation d'un plugin depuis le Market du Core, et va jusqu'au bout même
+	 * si la page est quittée.
+	 *
+	 * @return string résultat (interface, traduit)
+	 * @throws Exception refus ou échec (message traduit ; la raison est journalisée en anglais)
+	 */
+	public static function installSSHManager(string $source, string $channel): string {
+		$source = trim($source);
+		$channel = trim($channel);
+		$state = self::sshManagerState();
+		if ($state['version'] === null || version_compare($state['version'], self::SSHMANAGER_MIN_VERSION, '<')) {
+			if (!in_array($source, self::sshManagerSources(), true)) {
+				log::add(__CLASS__, 'warning', sprintf('[SSHMANAGER] Source not available (%s): GitHub only when SSH Manager or Monitoring is installed from GitHub', $source));
+				throw new Exception(sprintf(__('Source indisponible : %s', __FILE__), $source));
+			}
+			$refusal = self::invalidSshManagerChannel($source, $channel);
+			if ($refusal !== null) {
+				log::add(__CLASS__, 'warning', '[SSHMANAGER] ' . $refusal);
+				throw new Exception(sprintf(__('Canal ou branche invalide : %s', __FILE__), $channel));
+			}
+			self::downloadSSHManager($source, $channel, $state['version'] === null);
+			$state = self::sshManagerState();
+			if ($state['version'] === null) {
+				log::add(__CLASS__, 'error', '[SSHMANAGER] SSH Manager not installed after the download (see the update log)');
+				throw new Exception(__("SSH Manager n'a pas pu être installé (voir le log update)", __FILE__));
+			}
+			if (version_compare($state['version'], self::SSHMANAGER_MIN_VERSION, '<')) {
+				log::add(__CLASS__, 'warning', sprintf('[SSHMANAGER] Channel %s (%s) provides SSH Manager %s, %s or later required', $channel, $source, $state['version'], self::SSHMANAGER_MIN_VERSION));
+				throw new Exception(sprintf(__('Le canal %s fournit SSH Manager %s : la version 2.0 minimum est nécessaire', __FILE__), $channel, $state['version']));
+			}
+			log::add(__CLASS__, 'info', '[SSHMANAGER] SSH Manager ' . $state['version'] . ' installed');
+		}
+		if (!$state['enabled']) {
+			try {
+				plugin::byId('sshmanager')->setIsEnable(1);
+			} catch (\Throwable $e) {
+				$reason = self::maskSecrets($e->getMessage());
+				log::add(__CLASS__, 'error', '[SSHMANAGER] SSH Manager could not be enabled (error: ' . $reason . ')');
+				throw new Exception(sprintf(__("SSH Manager n'a pas pu être activé : %s", __FILE__), $reason));
+			}
+			log::add(__CLASS__, 'info', '[SSHMANAGER] SSH Manager enabled');
+		}
+		// Message « SSH Manager 2.0 minimum est nécessaire » de la mise à jour : plus d'objet
+		message::removeAll(__CLASS__, 'sshManager');
+		return sprintf(__('SSH Manager %s est installé et activé', __FILE__), $state['version']);
+	}
+
+	/**
+	 * Téléchargement de SSH Manager par le centre de mises à jour du Core (entrée « sshmanager » reprise ou créée ; GitHub :
+	 * compte et jeton de sshManagerGithubAccount). Installation neuve en échec : entrée et fichiers retirés, comme le fait
+	 * le Market du Core.
+	 *
+	 * @throws Exception mise à jour désactivée pour SSH Manager, ou échec (message traduit)
+	 */
+	private static function downloadSSHManager(string $source, string $channel, bool $absent): void {
+		$entry = update::byLogicalId('sshmanager');
+		if (is_object($entry) && $entry->getConfiguration('doNotUpdate') == 1) {
+			log::add(__CLASS__, 'warning', '[SSHMANAGER] Update and reinstallation of SSH Manager disabled in the update center');
+			throw new Exception(__('La mise à jour de SSH Manager est désactivée dans le centre de mises à jour', __FILE__));
+		}
+		// Lu avant toute modification de l'entrée de SSH Manager, qui peut être celle qui donne le compte
+		$account = $source === 'github' ? self::sshManagerGithubAccount() : null;
+		$new = !is_object($entry);
+		if ($new) {
+			$entry = new update();
+		}
+		$entry->setLogicalId('sshmanager');
+		$entry->setType('plugin');
+		$entry->setSource($source);
+		$entry->setConfiguration('version', $channel);
+		if ($account !== null) {
+			$entry->setConfiguration('user', $account->getConfiguration('user'));
+			$entry->setConfiguration('repository', 'SSH-Manager');
+			$entry->setConfiguration('token', $account->getConfiguration('token'));
+		}
+		log::add(__CLASS__, 'info', sprintf('[SSHMANAGER] %s SSH Manager (source: %s, channel: %s)', $absent ? 'Installing' : 'Updating', $source, $channel));
+		ignore_user_abort(true);
+		set_time_limit(300);
+		try {
+			$entry->save();
+			$entry->doUpdate();
+		} catch (\Throwable $e) {
+			$reason = self::maskSecrets($e->getMessage());
+			log::add(__CLASS__, 'error', '[SSHMANAGER] SSH Manager could not be ' . ($absent ? 'installed' : 'updated') . ' (error: ' . $reason . ')');
+			// Seulement pour une installation neuve : deleteObjet() retire aussi les équipements et la configuration
+			if ($new && $absent) {
+				try {
+					$entry->deleteObjet();
+				} catch (\Throwable) {
+				}
+			}
+			throw new Exception(sprintf($absent ? __("SSH Manager n'a pas pu être installé : %s", __FILE__) : __("SSH Manager n'a pas pu être mis à jour : %s", __FILE__), $reason));
+		}
+	}
+
+	public static function pull(): void {
 		log::add('Monitoring', 'debug', '[PULL] Config Pull :: '. config::byKey('configPull', 'Monitoring'));
 		if (config::byKey('configPull', 'Monitoring') == '1') {
 			// Délai aléatoire de 0 à 15 secondes pour éviter les exécutions simultanées
@@ -159,41 +432,45 @@ class Monitoring extends eqLogic {
 				$randomDelay = rand(0, 15);
 				if ($randomDelay > 0) {
 					sleep($randomDelay);
-					log::add('Monitoring', 'debug', '[PULL] Démarrage après délai de ' . $randomDelay . 's');
+					log::add('Monitoring', 'debug', '[PULL] Start after a delay of ' . $randomDelay . ' s');
 				}
 			}
 			
 			$mem_stats = config::byKey('configStatsMemDistants', 'Monitoring', '0') == '1' ? true : false;
 			if ($mem_stats) {
 				$mem_start_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[PULL] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[PULL] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' KB');
 			}
 			/** @var Monitoring $Monitoring */
 			foreach (eqLogic::byType('Monitoring', true) as $Monitoring) {
 				if ($Monitoring->getConfiguration('pull_use_custom', '0') == '0' && ($Monitoring->getConfiguration('localoudistant') != 'local' || config::byKey('configPullLocal', 'Monitoring') == '0')) {
-					$cronState = $Monitoring->getCmd(null, 'cron_status');
-					if (is_object($cronState) && $cronState->execCmd() === 0) {
-						log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Pull (15min) :: En Pause');
-					} else {
-						log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Lancement (15min)');
-						$Monitoring->getInformations();
-						if ($mem_stats) {
-							$mem_cycle_usage = memory_get_usage();
-							$mem_cycle_peak = memory_get_peak_usage();
-							log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+					try {
+						$cronState = $Monitoring->getCmd(null, 'cron_status');
+						if (is_object($cronState) && (string) $cronState->execCmd() === '0') {
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Pull (15min) :: paused');
+						} else {
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULL] Start (15min)');
+							$Monitoring->getInformations();
+							if ($mem_stats) {
+								$mem_cycle_usage = memory_get_usage();
+								$mem_cycle_peak = memory_get_peak_usage();
+								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' KB)');
+							}
+							$Monitoring->refreshWidget();
 						}
-						$Monitoring->refreshWidget();
+					} catch (\Throwable $e) {
+						log::add('Monitoring', 'error', '[' . $Monitoring->getName() .'][PULL] Error :: ' . self::maskSecrets($e->getMessage()));
 					}
 				}
 			}
 			if ($mem_stats) {
 				$mem_end_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[PULL] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' Ko | Conso :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[PULL] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' KB | Used :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' KB');
 			}
 		}
 	}
 
-	public static function pullLocal() {
+	public static function pullLocal(): void {
 		log::add('Monitoring', 'debug', '[PULLLOCAL] Config PullLocal :: '. config::byKey('configPullLocal', 'Monitoring'));
 		if (config::byKey('configPullLocal', 'Monitoring') == '1') {
 			// Délai aléatoire de 0 à 15 secondes pour éviter les exécutions simultanées
@@ -201,56 +478,62 @@ class Monitoring extends eqLogic {
 				$randomDelay = rand(0, 15);
 				if ($randomDelay > 0) {
 					sleep($randomDelay);
-					log::add('Monitoring', 'debug', '[PULLLOCAL] Démarrage après délai de ' . $randomDelay . 's');
+					log::add('Monitoring', 'debug', '[PULLLOCAL] Start after a delay of ' . $randomDelay . ' s');
 				}
 			}
 			
 			$mem_stats = config::byKey('configStatsMemLocal', 'Monitoring', '0') == '1' ? true : false;
 			if ($mem_stats) {
 				$mem_start_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[PULLLOCAL] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[PULLLOCAL] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' KB');
 			}
 
 			/** @var Monitoring $Monitoring */
 			foreach (eqLogic::byType('Monitoring', true) as $Monitoring) {
 				if ($Monitoring->getConfiguration('pull_use_custom', '0') == '0' && $Monitoring->getConfiguration('localoudistant') == 'local') {
-					$cronState = $Monitoring->getCmd(null, 'cron_status');
-					if (is_object($cronState) && $cronState->execCmd() === 0) {
-						log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] PullLocal (1min) :: En Pause');
-					} else {
-						log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] Lancement (1min)');
-						$Monitoring->getInformations();
-						if ($mem_stats) {
-							$mem_cycle_usage = memory_get_usage();
-							$mem_cycle_peak = memory_get_peak_usage();
-							log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLLOCAL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+					try {
+						$cronState = $Monitoring->getCmd(null, 'cron_status');
+						if (is_object($cronState) && (string) $cronState->execCmd() === '0') {
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] PullLocal (1min) :: paused');
+						} else {
+							log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLLOCAL] Start (1min)');
+							$Monitoring->getInformations();
+							if ($mem_stats) {
+								$mem_cycle_usage = memory_get_usage();
+								$mem_cycle_peak = memory_get_peak_usage();
+								log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLLOCAL] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' KB)');
+							}
+							$Monitoring->refreshWidget();
 						}
-						$Monitoring->refreshWidget();
+					} catch (\Throwable $e) {
+						log::add('Monitoring', 'error', '[' . $Monitoring->getName() .'][PULLLOCAL] Error :: ' . self::maskSecrets($e->getMessage()));
 					}
 				}
 			}
 			if ($mem_stats) {
 				$mem_end_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[PULLLOCAL] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' Ko | Conso :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[PULLLOCAL] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' KB | Used :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' KB');
 			}
 		}
 	}
 
-	public static function pullCustom($_options) {
+	/**
+	 * @param array{Monitoring_Id: int} $_options options du cron (ID de l'équipement)
+	 */
+	public static function pullCustom(mixed $_options): void {
 		$mem_stats = config::byKey('configStatsMemCustom', 'Monitoring', '0') == '1' ? true : false;
 		if ($mem_stats) {
 			$mem_start_usage = memory_get_usage();
 		}
 
-		/** @var Monitoring $Monitoring */
 		$Monitoring = Monitoring::byId($_options['Monitoring_Id']);
-		if (is_object($Monitoring)) {
+		if ($Monitoring instanceof Monitoring) {
 			if ($mem_stats) {
-				log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage Start :: ' . round($mem_start_usage / 1024, 2) . ' KB');
 			}
 			$cronState = $Monitoring->getCmd(null, 'cron_status');
-			if (is_object($cronState) && $cronState->execCmd() === 0) {
-				log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Pull (Custom) :: En Pause');
+			if (is_object($cronState) && (string) $cronState->execCmd() === '0') {
+				log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Pull (Custom) :: paused');
 			} else {
 				// Délai aléatoire de 0 à 15 secondes pour éviter les exécutions simultanées
 				if (config::byKey('configRandomDelay', 'Monitoring', '0') == '1') {
@@ -258,1836 +541,284 @@ class Monitoring extends eqLogic {
 					if ($randomDelay > 0) {
 						sleep($randomDelay);
 					}
-					log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Lancement (Custom) après délai de ' . $randomDelay . 's');
+					log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Start (Custom) after a delay of ' . $randomDelay . ' s');
 				} else {
-					log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Lancement (Custom)');
+					log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLCUSTOM] Start (Custom)');
 				}
 				$Monitoring->getInformations();
 				if ($mem_stats) {
 					$mem_cycle_usage = memory_get_usage();
 					$mem_cycle_peak = memory_get_peak_usage();
-					log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' Ko (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' Ko)');
+					log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage :: ' . round($mem_cycle_usage / 1024, 2) . ' KB (Peak :: ' . round($mem_cycle_peak / 1024, 2) . ' KB)');
 				}
 				$Monitoring->refreshWidget();
 			}
 			if ($mem_stats) {
 				$mem_end_usage = memory_get_usage();
-				log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' Ko | Conso :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' Ko');
+				log::add('Monitoring', 'info', '[' . $Monitoring->getName() .'][PULLCUSTOM] Memory Usage End :: ' . round($mem_end_usage / 1024, 2) . ' KB | Used :: ' . round(($mem_end_usage - $mem_start_usage) / 1024, 2) . ' KB');
 			}
 		}
 	}
 
-	public static function postConfig_configPullLocal($value) {
+	/**
+	 * Collecte lancée en arrière-plan par la sauvegarde d'un équipement (postSave, utils::executeAsync) : même si son
+	 * cron est en pause, sans délai aléatoire (action de l'utilisateur).
+	 *
+	 * @param array{Monitoring_Id: int} $_options options de l'appel (ID de l'équipement)
+	 */
+	public static function pullAfterSave(mixed $_options): void {
+		$Monitoring = Monitoring::byId($_options['Monitoring_Id']);
+		if ($Monitoring instanceof Monitoring && $Monitoring->getIsEnable()) {
+			log::add('Monitoring', 'debug', '[' . $Monitoring->getName() .'][PULLAFTERSAVE] Start (after save)');
+			$Monitoring->getInformations();
+			$Monitoring->refreshWidget();
+		}
+	}
+
+	public static function postConfig_configPullLocal(mixed $value): void {
 		log::add('Monitoring', 'debug', '[CONFIG-SAVE] Configuration PullLocal :: ' . $value);
 	}
 
-	public static function postConfig_configPull($value) {
+	public static function postConfig_configPull(mixed $value): void {
 		log::add('Monitoring', 'debug', '[CONFIG-SAVE] Configuration Pull :: ' . $value);
 	}
 
 	// Fonction exécutée automatiquement avant la suppression de l'équipement
-	public function preRemove() {
-		$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', array('Monitoring_Id' => intval($this->getId())));
+	public function preRemove(): void {
+		$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => (int) $this->getId()]);
 		if (is_object($cron)) {
 			$cron->remove();
 		}
 	}
 
-	public function postUpdate() {
-
-	}
-
-	public function postSave() {
-		$orderCmd = 1;
-
-		$MonitoringCmd = $this->getCmd(null, 'refresh');
-        if (!is_object($MonitoringCmd)) {
-            $MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Rafraichir', __FILE__));
-            $MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('refresh');
-            $MonitoringCmd->setType('action');
-            $MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-            $MonitoringCmd->save();
-        } else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cnx_ssh');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('SSH Status', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cnx_ssh');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cron_status');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Cron Status', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cron_status');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('binary');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setIsHistorized(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		// Initialisation de la valeur de la commande cron_status
-		if (is_object($MonitoringCmd) && $MonitoringCmd->execCmd() === '') {
-			// log::add('Monitoring', 'debug',  '[' . $this->getName() .'][PostSave] Cron Status Value :: Empty');
-			$this->checkAndUpdateCmd($MonitoringCmd->getLogicalId(), '1');
-		}
-
-		$cron_status_cmd = $MonitoringCmd->getId();
-
-		$MonitoringCmd = $this->getCmd(null, 'cron_on');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Cron On', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cron_on');
-			$MonitoringCmd->setType('action');
-			$MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setValue($cron_status_cmd);
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setTemplate('dashboard', 'core::toggle');
-            $MonitoringCmd->setTemplate('mobile', 'core::toggle');
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cron_off');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Cron Off', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cron_off');
-			$MonitoringCmd->setType('action');
-			$MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setValue($cron_status_cmd);
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setTemplate('dashboard', 'core::toggle');
-			$MonitoringCmd->setTemplate('mobile', 'core::toggle');
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-		
-		$MonitoringCmd = $this->getCmd(null, 'reboot');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Reboot', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('reboot');
-			$MonitoringCmd->setType('action');
-			$MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'poweroff');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('PowerOff', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('poweroff');
-			$MonitoringCmd->setType('action');
-			$MonitoringCmd->setSubType('other');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'distri_name');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Distribution', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('distri_name');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fab fa-linux"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'os_version');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Version OS', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('os_version');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'uptime');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Uptime', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('uptime');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-hourglass-half"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'uptime_sec');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Uptime (Sec)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('uptime_sec');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('sec');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'load_avg');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Charge Système', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('load_avg');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-chart-line"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'load_avg_1mn');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Charge Système 1 min', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('load_avg_1mn');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'load_avg_5mn');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Charge Système 5 min', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('load_avg_5mn');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-		$MonitoringCmd = $this->getCmd(null, 'load_avg_15mn');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Charge Système 15 min', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('load_avg_15mn');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-database"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_total');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Totale', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_total');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_used');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Utilisée', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_used');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_free');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Libre', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_free');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_buffcache');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire BuffCache', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_buffcache');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_available');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Disponible', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_available');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_used_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Utilisée (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_used_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'memory_free_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Libre (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_free_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-		
-		$MonitoringCmd = $this->getCmd(null, 'memory_available_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Mémoire Disponible (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('memory_available_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-layer-group"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_total');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Total', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_total');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_used');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Utilisé', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_used');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_free');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Libre', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_free');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_used_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Utilisé (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_used_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'swap_free_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Swap Libre (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('swap_free_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Réseau (TX-RX)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			// $MonitoringCmd->setDisplay('icon', '<i class="fas fa-network-wired"></i>');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-exchange-alt"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_infos');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Infos Réseau', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_infos');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-ethernet"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_tx');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Réseau (TX)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_tx');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_rx');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Réseau (RX)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_rx');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_name');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Carte Réseau', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_name');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'network_ip');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Adresse IP', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('network_ip');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-hdd"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_total');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Total', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_total');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_used');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Utilisé', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_used');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_free');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Libre', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_free');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('Mo');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_used_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Utilisé (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_used_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'hdd_free_percent');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Espace Disque Libre (Pourcent)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('hdd_free_percent');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('%');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
+	/**
+	 * Commandes de l'équipement, dans leur ordre d'affichage, selon sa configuration (volumes Synology activés,
+	 * AsusWRT, cartes réseau supplémentaires) : réglages par identifiant logique. Par défaut, une commande est une info
+	 * numérique, masquée, avec un retour à la ligne avant et après. value : commande info liée (identifiant logique) ;
+	 * template : modèle du dashboard et du mobile ; historized : historisation imposée à la création.
+	 *
+	 * @return array<string, array{name: string, type?: string, subType?: string, unit?: string, visible?: bool, icon?: string, returnLine?: bool, iconAndName?: bool, template?: string, value?: string, historized?: bool}>
+	 */
+	private function commandDefinitions(): array {
+		$commands = [
+			'refresh' => ['name' => __('Rafraichir', __FILE__), 'type' => 'action', 'subType' => 'other', 'visible' => true, 'returnLine' => false],
+			'cnx_ssh' => ['name' => __('SSH Status', __FILE__), 'subType' => 'string', 'visible' => true],
+			'cron_status' => ['name' => __('Cron Status', __FILE__), 'subType' => 'binary', 'visible' => true, 'returnLine' => false, 'historized' => false],
+			'cron_on' => ['name' => __('Cron On', __FILE__), 'type' => 'action', 'subType' => 'other', 'returnLine' => false, 'template' => 'core::toggle', 'value' => 'cron_status'],
+			'cron_off' => ['name' => __('Cron Off', __FILE__), 'type' => 'action', 'subType' => 'other', 'returnLine' => false, 'template' => 'core::toggle', 'value' => 'cron_status'],
+			'reboot' => ['name' => __('Reboot', __FILE__), 'type' => 'action', 'subType' => 'other', 'visible' => true, 'returnLine' => false],
+			'poweroff' => ['name' => __('PowerOff', __FILE__), 'type' => 'action', 'subType' => 'other', 'visible' => true, 'returnLine' => false],
+			'distri_name' => ['name' => __('Distribution', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fab fa-linux"></i>'],
+			'os_version' => ['name' => __('Version OS', __FILE__), 'subType' => 'string'],
+			'uptime' => ['name' => __('Uptime', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-hourglass-half"></i>'],
+			'uptime_sec' => ['name' => __('Uptime (Sec)', __FILE__), 'unit' => 'sec'],
+			'load_avg' => ['name' => __('Charge Système', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-chart-line"></i>'],
+			'load_avg_1mn' => ['name' => __('Charge Système 1 min', __FILE__)],
+			'load_avg_5mn' => ['name' => __('Charge Système 5 min', __FILE__)],
+			'load_avg_15mn' => ['name' => __('Charge Système 15 min', __FILE__)],
+			'memory' => ['name' => __('Mémoire', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-database"></i>'],
+			'memory_total' => ['name' => __('Mémoire Totale', __FILE__), 'unit' => 'Mo'],
+			'memory_used' => ['name' => __('Mémoire Utilisée', __FILE__), 'unit' => 'Mo'],
+			'memory_free' => ['name' => __('Mémoire Libre', __FILE__), 'unit' => 'Mo'],
+			'memory_buffcache' => ['name' => __('Mémoire BuffCache', __FILE__), 'unit' => 'Mo'],
+			'memory_shared' => ['name' => __('Mémoire Partagée', __FILE__), 'unit' => 'Mo'],
+			'memory_available' => ['name' => __('Mémoire Disponible', __FILE__), 'unit' => 'Mo'],
+			'memory_used_percent' => ['name' => __('Mémoire Utilisée (Pourcent)', __FILE__), 'unit' => '%'],
+			'memory_free_percent' => ['name' => __('Mémoire Libre (Pourcent)', __FILE__), 'unit' => '%'],
+			'memory_available_percent' => ['name' => __('Mémoire Disponible (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+			'swap' => ['name' => __('Swap', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-layer-group"></i>'],
+			'swap_total' => ['name' => __('Swap Total', __FILE__), 'unit' => 'Mo'],
+			'swap_used' => ['name' => __('Swap Utilisé', __FILE__), 'unit' => 'Mo'],
+			'swap_free' => ['name' => __('Swap Libre', __FILE__), 'unit' => 'Mo'],
+			'swap_used_percent' => ['name' => __('Swap Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+			'swap_free_percent' => ['name' => __('Swap Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+			'network' => ['name' => __('Réseau (TX-RX)', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-exchange-alt"></i>'],
+			'network_infos' => ['name' => __('Infos Réseau', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-ethernet"></i>'],
+			'network_tx' => ['name' => __('Réseau (TX)', __FILE__), 'unit' => 'Mo'],
+			'network_rx' => ['name' => __('Réseau (RX)', __FILE__), 'unit' => 'Mo'],
+			'network_name' => ['name' => __('Carte Réseau', __FILE__), 'subType' => 'string', 'visible' => true],
+			'network_ip' => ['name' => __('Adresse IP', __FILE__), 'subType' => 'string', 'visible' => true],
+			'hdd' => ['name' => __('Espace Disque', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-hdd"></i>'],
+			'hdd_total' => ['name' => __('Espace Disque Total', __FILE__), 'unit' => 'Mo'],
+			'hdd_used' => ['name' => __('Espace Disque Utilisé', __FILE__), 'unit' => 'Mo'],
+			'hdd_free' => ['name' => __('Espace Disque Libre', __FILE__), 'unit' => 'Mo'],
+			'hdd_used_percent' => ['name' => __('Espace Disque Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+			'hdd_free_percent' => ['name' => __('Espace Disque Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+		];
 
 		if ($this->getConfiguration('synology') == '1') {
-			// Synology volume 2
-			if ($this->getConfiguration('synologyv2') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="far fa-hdd"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv2_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 2 Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv2_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-			}
-
-			// Synology volume 3
-			if ($this->getConfiguration('synologyv3') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="far fa-hdd"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv3_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 3 Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv3_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-			}
-			
-			// Synology volume 4
-			if ($this->getConfiguration('synologyv4') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="far fa-hdd"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddv4_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume 4 Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddv4_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-			}
-
-			// Synology volume USB
-			if ($this->getConfiguration('synologyusb') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="fab fa-usb"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddusb_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume USB Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddusb_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-			}
-
-			// Synology volume eSATA
-			if ($this->getConfiguration('synologyesata') == '1') {
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('string');
-					$MonitoringCmd->setDisplay('icon', '<i class="fab fa-usb"></i>');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_total');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Total', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_total');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_used');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Utilisé', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_used');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_free');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Libre', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_free');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('Mo');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_used_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Utilisé (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_used_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(0);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
-				}
-
-				$MonitoringCmd = $this->getCmd(null, 'syno_hddesata_free_percent');
-				if (!is_object($MonitoringCmd)) {
-					$MonitoringCmd = new MonitoringCmd();
-					$MonitoringCmd->setName(__('Syno Volume eSATA Libre (Pourcent)', __FILE__));
-					$MonitoringCmd->setEqLogic_id($this->getId());
-					$MonitoringCmd->setLogicalId('syno_hddesata_free_percent');
-					$MonitoringCmd->setType('info');
-					$MonitoringCmd->setSubType('numeric');
-					$MonitoringCmd->setUnite('%');
-					$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-					$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-					$MonitoringCmd->setIsVisible(1);
-					$MonitoringCmd->setOrder($orderCmd++);
-					$MonitoringCmd->save();
-				} else {
-					$orderCmd++;
+			// Volumes Synology activés, chacun par sa case de la configuration
+			$volumes = [
+				'synologyv2' => [
+					'syno_hddv2' => ['name' => __('Syno Volume 2', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="far fa-hdd"></i>'],
+					'syno_hddv2_total' => ['name' => __('Syno Volume 2 Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv2_used' => ['name' => __('Syno Volume 2 Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv2_free' => ['name' => __('Syno Volume 2 Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv2_used_percent' => ['name' => __('Syno Volume 2 Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddv2_free_percent' => ['name' => __('Syno Volume 2 Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+				'synologyv3' => [
+					'syno_hddv3' => ['name' => __('Syno Volume 3', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="far fa-hdd"></i>'],
+					'syno_hddv3_total' => ['name' => __('Syno Volume 3 Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv3_used' => ['name' => __('Syno Volume 3 Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv3_free' => ['name' => __('Syno Volume 3 Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv3_used_percent' => ['name' => __('Syno Volume 3 Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddv3_free_percent' => ['name' => __('Syno Volume 3 Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+				'synologyv4' => [
+					'syno_hddv4' => ['name' => __('Syno Volume 4', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="far fa-hdd"></i>'],
+					'syno_hddv4_total' => ['name' => __('Syno Volume 4 Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv4_used' => ['name' => __('Syno Volume 4 Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv4_free' => ['name' => __('Syno Volume 4 Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddv4_used_percent' => ['name' => __('Syno Volume 4 Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddv4_free_percent' => ['name' => __('Syno Volume 4 Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+				'synologyusb' => [
+					'syno_hddusb' => ['name' => __('Syno Volume USB', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fab fa-usb"></i>'],
+					'syno_hddusb_total' => ['name' => __('Syno Volume USB Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddusb_used' => ['name' => __('Syno Volume USB Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddusb_free' => ['name' => __('Syno Volume USB Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddusb_used_percent' => ['name' => __('Syno Volume USB Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddusb_free_percent' => ['name' => __('Syno Volume USB Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+				'synologyesata' => [
+					'syno_hddesata' => ['name' => __('Syno Volume eSATA', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fab fa-usb"></i>'],
+					'syno_hddesata_total' => ['name' => __('Syno Volume eSATA Total', __FILE__), 'unit' => 'Mo'],
+					'syno_hddesata_used' => ['name' => __('Syno Volume eSATA Utilisé', __FILE__), 'unit' => 'Mo'],
+					'syno_hddesata_free' => ['name' => __('Syno Volume eSATA Libre', __FILE__), 'unit' => 'Mo'],
+					'syno_hddesata_used_percent' => ['name' => __('Syno Volume eSATA Utilisé (Pourcent)', __FILE__), 'unit' => '%'],
+					'syno_hddesata_free_percent' => ['name' => __('Syno Volume eSATA Libre (Pourcent)', __FILE__), 'unit' => '%', 'visible' => true],
+				],
+			];
+			foreach ($volumes as $configKey => $volumeCommands) {
+				if ($this->getConfiguration($configKey) == '1') {
+					$commands += $volumeCommands;
 				}
 			}
 		}
 
-		if ($this->getconfiguration('asuswrt') == '1') {
-			$MonitoringCmd = $this->getCmd(null, 'asus_fw_check');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Firmware Check', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_fw_check');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('binary');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-bell"></i>');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Clients', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('string');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-			
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients_total');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Nb Clients Total', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients_total');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients_wifi24');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Nb Clients WiFi 2.4GHz', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients_wifi24');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients_wifi5');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Nb Clients WiFi 5GHz', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients_wifi5');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_clients_wired');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Nb Clients RJ45', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_clients_wired');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-users"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_wan0_ip');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('IP Internet', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_wan0_ip');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('string');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-globe"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_wifi_temp');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Températures WiFi', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_wifi_temp');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('string');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-temperature-high"></i>');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_wifi2g_temp');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Température WiFi 2.4GHz', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_wifi2g_temp');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-temperature-low"></i>');
-				$MonitoringCmd->setUnite('°C');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
-			$MonitoringCmd = $this->getCmd(null, 'asus_wifi5g_temp');
-			if (!is_object($MonitoringCmd)) {
-				$MonitoringCmd = new MonitoringCmd();
-				$MonitoringCmd->setName(__('Température WiFi 5GHz', __FILE__));
-				$MonitoringCmd->setEqLogic_id($this->getId());
-				$MonitoringCmd->setLogicalId('asus_wifi5g_temp');
-				$MonitoringCmd->setType('info');
-				$MonitoringCmd->setSubType('numeric');
-				$MonitoringCmd->setDisplay('icon', '<i class="fas fa-temperature-low"></i>');
-				$MonitoringCmd->setUnite('°C');
-				$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-				$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamedashboard', '1');
-				$MonitoringCmd->setDisplay('showIconAndNamemobile', '1');
-				$MonitoringCmd->setIsVisible(1);
-				$MonitoringCmd->setOrder($orderCmd++);
-				$MonitoringCmd->save();
-			} else {
-				$orderCmd++;
-			}
-
+		if ($this->getConfiguration('asuswrt') == '1') {
+			$commands += [
+				'asus_fw_check' => ['name' => __('Firmware Check', __FILE__), 'subType' => 'binary', 'visible' => true, 'icon' => '<i class="fas fa-bell"></i>', 'returnLine' => false, 'iconAndName' => true],
+				'asus_clients' => ['name' => __('Clients', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-users"></i>'],
+				'asus_clients_total' => ['name' => __('Nb Clients Total', __FILE__), 'visible' => true, 'icon' => '<i class="fas fa-users"></i>', 'iconAndName' => true],
+				'asus_clients_wifi24' => ['name' => __('Nb Clients WiFi 2.4GHz', __FILE__), 'visible' => true, 'icon' => '<i class="fas fa-users"></i>', 'iconAndName' => true],
+				'asus_clients_wifi5' => ['name' => __('Nb Clients WiFi 5GHz', __FILE__), 'visible' => true, 'icon' => '<i class="fas fa-users"></i>', 'iconAndName' => true],
+				'asus_clients_wired' => ['name' => __('Nb Clients RJ45', __FILE__), 'visible' => true, 'icon' => '<i class="fas fa-users"></i>', 'iconAndName' => true],
+				'asus_wan0_ip' => ['name' => __('IP Internet', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-globe"></i>', 'iconAndName' => true],
+				'asus_wifi_temp' => ['name' => __('Températures WiFi', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-temperature-high"></i>', 'iconAndName' => true],
+				'asus_wifi2g_temp' => ['name' => __('Température WiFi 2.4GHz', __FILE__), 'unit' => '°C', 'visible' => true, 'icon' => '<i class="fas fa-temperature-low"></i>', 'iconAndName' => true],
+				'asus_wifi5g_temp' => ['name' => __('Température WiFi 5GHz', __FILE__), 'unit' => '°C', 'visible' => true, 'icon' => '<i class="fas fa-temperature-low"></i>', 'iconAndName' => true],
+			];
 		}
 
-		$MonitoringCmd = $this->getCmd(null, 'cpu');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('CPU(s)', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cpu');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('icon', '<i class="fas fa-microchip"></i>');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
+		$commands += [
+			'cpu' => ['name' => __('CPU(s)', __FILE__), 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-microchip"></i>'],
+			'cpu_temp' => ['name' => __('Température CPU', __FILE__), 'unit' => '°C', 'visible' => true],
+			'cpu_nb' => ['name' => __('Nb CPU', __FILE__)],
+			'cpu_freq' => ['name' => __('Fréquence CPU', __FILE__), 'unit' => 'MHz'],
+			'perso1' => ['name' => __('Perso1', __FILE__), 'subType' => 'string'],
+			'perso2' => ['name' => __('Perso2', __FILE__), 'subType' => 'string'],
+			'perso3' => ['name' => __('Perso3', __FILE__), 'subType' => 'string'],
+			'perso4' => ['name' => __('Perso4', __FILE__), 'subType' => 'string'],
+		];
 
-		$MonitoringCmd = $this->getCmd(null, 'cpu_temp');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Température CPU', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cpu_temp');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('°C');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(1);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cpu_nb');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Nb CPU', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cpu_nb');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'cpu_freq');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Fréquence CPU', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('cpu_freq');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('numeric');
-			$MonitoringCmd->setUnite('MHz');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'perso1');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Perso1', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('perso1');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'perso2');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Perso2', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('perso2');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'perso3');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Perso3', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('perso3');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		$MonitoringCmd = $this->getCmd(null, 'perso4');
-		if (!is_object($MonitoringCmd)) {
-			$MonitoringCmd = new MonitoringCmd();
-			$MonitoringCmd->setName(__('Perso4', __FILE__));
-			$MonitoringCmd->setEqLogic_id($this->getId());
-			$MonitoringCmd->setLogicalId('perso4');
-			$MonitoringCmd->setType('info');
-			$MonitoringCmd->setSubType('string');
-			$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-			$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-			$MonitoringCmd->setIsVisible(0);
-			$MonitoringCmd->setOrder($orderCmd++);
-			$MonitoringCmd->save();
-		} else {
-			$orderCmd++;
-		}
-
-		// Création des commandes pour les cartes réseau supplémentaires
+		// Cartes réseau supplémentaires : identifiant logique formé du nom de la carte (caractères spéciaux remplacés)
 		if ($this->getConfiguration('multi_if', '0') == '1') {
-			$multi_if_list = $this->getConfiguration('multi_if_list', '');
-			if (!empty($multi_if_list)) {
-				// Nettoyer et parser la liste des cartes réseau
-				$network_cards = array_map('trim', explode(',', $multi_if_list));
-				
-				foreach ($network_cards as $if_name) {
-					if (empty($if_name)) {
-						continue;
-					}
-					
-					// Remplacer les caractères spéciaux par des underscores pour le logicalId
-					$if_safe = preg_replace('/[^a-zA-Z0-9]/', '_', $if_name);
-					
-					// Commande network_infos pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_infos_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Infos Réseau', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_infos_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('string');
-						$MonitoringCmd->setDisplay('icon', '<i class="fas fa-ethernet"></i>');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(1);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network (TX-RX formaté) pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Réseau (TX-RX)', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('string');
-						$MonitoringCmd->setDisplay('icon', '<i class="fas fa-exchange-alt"></i>');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(1);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network_tx pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_tx_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Réseau (TX)', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_tx_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('numeric');
-						$MonitoringCmd->setUnite('Mo');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(0);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network_rx pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_rx_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Réseau (RX)', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_rx_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('numeric');
-						$MonitoringCmd->setUnite('Mo');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(0);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network_name pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_name_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Carte Réseau', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_name_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('string');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(1);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
-					
-					// Commande network_ip pour cette interface
-					$MonitoringCmd = $this->getCmd(null, 'network_ip_' . $if_safe);
-					if (!is_object($MonitoringCmd)) {
-						$MonitoringCmd = new MonitoringCmd();
-						$MonitoringCmd->setName(__('Adresse IP', __FILE__) . ' (' . $if_name . ')');
-						$MonitoringCmd->setEqLogic_id($this->getId());
-						$MonitoringCmd->setLogicalId('network_ip_' . $if_safe);
-						$MonitoringCmd->setType('info');
-						$MonitoringCmd->setSubType('string');
-						$MonitoringCmd->setDisplay('forceReturnLineBefore', '1');
-						$MonitoringCmd->setDisplay('forceReturnLineAfter', '1');
-						$MonitoringCmd->setIsVisible(1);
-						$MonitoringCmd->setOrder($orderCmd++);
-						$MonitoringCmd->save();
-					} else {
-						$orderCmd++;
-					}
+			foreach (array_map('trim', explode(',', $this->getConfiguration('multi_if_list', ''))) as $if_name) {
+				if ($if_name === '') {
+					continue;
 				}
+				$if_safe = preg_replace('/[^a-zA-Z0-9]/', '_', $if_name);
+				$commands += [
+					'network_infos_' . $if_safe => ['name' => __('Infos Réseau', __FILE__) . ' (' . $if_name . ')', 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-ethernet"></i>'],
+					'network_' . $if_safe => ['name' => __('Réseau (TX-RX)', __FILE__) . ' (' . $if_name . ')', 'subType' => 'string', 'visible' => true, 'icon' => '<i class="fas fa-exchange-alt"></i>'],
+					'network_tx_' . $if_safe => ['name' => __('Réseau (TX)', __FILE__) . ' (' . $if_name . ')', 'unit' => 'Mo'],
+					'network_rx_' . $if_safe => ['name' => __('Réseau (RX)', __FILE__) . ' (' . $if_name . ')', 'unit' => 'Mo'],
+					'network_name_' . $if_safe => ['name' => __('Carte Réseau', __FILE__) . ' (' . $if_name . ')', 'subType' => 'string', 'visible' => true],
+					'network_ip_' . $if_safe => ['name' => __('Adresse IP', __FILE__) . ' (' . $if_name . ')', 'subType' => 'string', 'visible' => true],
+				];
 			}
 		}
+
+		return $commands;
+	}
+
+	/**
+	 * Crée les commandes manquantes de l'équipement (voir commandDefinitions) ; une commande existante n'est jamais
+	 * modifiée. Ordre d'affichage : la position dans la liste, que les commandes précédentes existent déjà ou non.
+	 * Appelée à la sauvegarde (postSave) et à la mise à jour du plugin.
+	 *
+	 * @return list<string> identifiants logiques des commandes créées
+	 */
+	public function createCommands(): array {
+		$created = [];
+		$order = 1;
+		foreach ($this->commandDefinitions() as $logicalId => $definition) {
+			if (!is_object($this->getCmd(null, $logicalId))) {
+				$cmd = new MonitoringCmd();
+				$cmd->setName($definition['name']);
+				$cmd->setEqLogic_id($this->getId());
+				$cmd->setLogicalId($logicalId);
+				$cmd->setType($definition['type'] ?? 'info');
+				$cmd->setSubType($definition['subType'] ?? 'numeric');
+				if (isset($definition['unit'])) {
+					$cmd->setUnite($definition['unit']);
+				}
+				if (isset($definition['value'])) {
+					$linked = $this->getCmd(null, $definition['value']);
+					if (is_object($linked)) {
+						$cmd->setValue($linked->getId());
+					}
+				}
+				if (isset($definition['icon'])) {
+					$cmd->setDisplay('icon', $definition['icon']);
+				}
+				if ($definition['returnLine'] ?? true) {
+					$cmd->setDisplay('forceReturnLineBefore', '1');
+					$cmd->setDisplay('forceReturnLineAfter', '1');
+				}
+				if ($definition['iconAndName'] ?? false) {
+					$cmd->setDisplay('showIconAndNamedashboard', '1');
+					$cmd->setDisplay('showIconAndNamemobile', '1');
+				}
+				$cmd->setIsVisible(($definition['visible'] ?? false) ? 1 : 0);
+				if (isset($definition['historized'])) {
+					$cmd->setIsHistorized($definition['historized'] ? 1 : 0);
+				}
+				if (isset($definition['template'])) {
+					$cmd->setTemplate('dashboard', $definition['template']);
+					$cmd->setTemplate('mobile', $definition['template']);
+				}
+				$cmd->setOrder($order);
+				$cmd->save();
+				$created[] = $logicalId;
+			}
+			$order++;
+		}
+
+		// Relevé actif (Cron Status à 1) tant qu'aucune valeur n'a été enregistrée
+		$cronStatus = $this->getCmd(null, 'cron_status');
+		if (is_object($cronStatus) && $cronStatus->execCmd() === '') {
+			$this->checkAndUpdateCmd('cron_status', '1');
+		}
+		return $created;
+	}
+
+	/**
+	 * Commandes de l'équipement (createCommands), tâche du relevé personnalisé, puis relevé en arrière-plan.
+	 */
+	public function postSave(): void {
+		$this->createCommands();
 
 		if ($this->getConfiguration('pull_use_custom', '0') == '1') {
-			$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', array('Monitoring_Id' => intval($this->getId())));
+			$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => (int) $this->getId()]);
 			if (!is_object($cron)) {
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][POSTSAVE] Add CustomPull');
 				$cron = new cron();
 				$cron->setClass('Monitoring');
 				$cron->setFunction('pullCustom');
-				$cron->setOption(array('Monitoring_Id' => intval($this->getId())));
+				$cron->setOption(['Monitoring_Id' => (int) $this->getId()]);
 				$cron->setDeamon(0);
 			}
 			if ($this->getIsEnable()) {
@@ -2103,10 +834,10 @@ class Monitoring extends eqLogic {
 				$cron->setTimeout(1);
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][POSTSAVE] CustomPull :: Timeout 1min');
 			} else {
-				$_ExpMatch = array();
+				$_ExpMatch = [];
 				$_ExpResult = preg_match('/^([0-9,]+|\*)\/([0-9]+)/', $_cronPattern, $_ExpMatch);
 				if ($_ExpResult === 1) {
-					$cron->setTimeout(intval($_ExpMatch[2]));
+					$cron->setTimeout((int) $_ExpMatch[2]);
 					log::add('Monitoring', 'debug', '['. $this->getName() .'][POSTSAVE] CustomPull :: Timeout '. $_ExpMatch[2] .'min');
 				} else {
 					$cron->setTimeout(15);
@@ -2115,63 +846,66 @@ class Monitoring extends eqLogic {
 			}
 			$cron->save();
 		} else {
-			$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', array('Monitoring_Id' => intval($this->getId())));
+			$cron = cron::byClassAndFunction('Monitoring', 'pullCustom', ['Monitoring_Id' => (int) $this->getId()]);
 			if (is_object($cron)) {
 				log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Remove CustomPull');
 				$cron->remove();
 			}
 		}
 
-		$this->getInformations();
+		// Collecte dans une tâche à part : la sauvegarde n'attend pas l'équipement (connexion, commandes)
+		if ($this->getIsEnable()) {
+			utils::executeAsync(__CLASS__, 'pullAfterSave', ['Monitoring_Id' => (int) $this->getId()]);
+			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Collection started in background');
+		} else {
+			log::add('Monitoring', 'debug', '[' . $this->getName() . '][POSTSAVE] Equipment disabled: no collection');
+		}
 	}
 
-	public static $_widgetPossibility = array('custom' => true, 'custom::layout' => false);
+	/** @var array<string, bool> options de widget lues par le Core */
+	public static $_widgetPossibility = ['custom' => true, 'custom::layout' => false];
 
 	public function toHtml($_version = 'dashboard') {
-
-		// $backtrace = debug_backtrace();
-		// log::add('Monitoring', 'debug', '['. $this->getName() .'][toHtml] Caller :: ' . json_encode($backtrace));
-
 		$replace = $this->preToHtml($_version);
 		if (!is_array($replace)) {
 			return $replace;
 		}
 		$version = jeedom::versionAlias($_version);
 
-		$cmdToReplace = array(
-			'cnx_ssh' => array('exec', 'id'),
-			'cron_status' => array('exec', 'id', 'display_inline', 'pull_use_custom'),
-			'distri_name' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
+		$cmdToReplace = [
+			'cnx_ssh' => ['exec', 'id'],
+			'cron_status' => ['exec', 'id', 'display_inline', 'pull_use_custom'],
+			'distri_name' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
 			
-			'load_avg' => array('icon', 'id', 'display', 'collect', 'value'),
-			'load_avg_1mn' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats'),
-			'load_avg_5mn' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats'),
-			'load_avg_15mn' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats'),
+			'load_avg' => ['icon', 'id', 'display', 'collect', 'value'],
+			'load_avg_1mn' => ['exec', 'id', 'colorlow', 'colorhigh', 'stats'],
+			'load_avg_5mn' => ['exec', 'id', 'colorlow', 'colorhigh', 'stats'],
+			'load_avg_15mn' => ['exec', 'id', 'colorlow', 'colorhigh', 'stats'],
 			
-			'uptime' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
+			'uptime' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
 			
-			'hdd' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-			'hdd_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats'),
+			'hdd' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
+			'hdd_free_percent' => ['exec', 'id', 'colorlow', 'colorhigh', 'stats'],
 			
-			'memory' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-			'memory_available_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats'),
+			'memory' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
+			'memory_available_percent' => ['exec', 'id', 'colorlow', 'colorhigh', 'stats'],
 			
-			'swap' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-			'swap_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats'),
+			'swap' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
+			'swap_free_percent' => ['exec', 'id', 'colorlow', 'colorhigh', 'stats'],
 			
-			'network' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-			'network_infos' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-			'network_name' => array('exec', 'id'),
-			'network_ip' => array('exec', 'id'),
+			'network' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
+			'network_infos' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
+			'network_name' => ['exec', 'id'],
+			'network_ip' => ['exec', 'id'],
 			
-			'cpu' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-			'cpu_temp' => array('exec', 'id', 'display', 'colorlow', 'colorhigh', 'stats'),
+			'cpu' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
+			'cpu_temp' => ['exec', 'id', 'display', 'colorlow', 'colorhigh', 'stats'],
 
-			'perso1' => array('icon', 'exec', 'id', 'display', 'collect', 'value', 'name', 'unite', 'colorlow', 'colorhigh', 'stats'),
-			'perso2' => array('icon', 'exec', 'id', 'display', 'collect', 'value', 'name', 'unite', 'colorlow', 'colorhigh', 'stats'),
-			'perso3' => array('icon', 'exec', 'id', 'display', 'collect', 'value', 'name', 'unite', 'colorlow', 'colorhigh', 'stats'),
-			'perso4' => array('icon', 'exec', 'id', 'display', 'collect', 'value', 'name', 'unite', 'colorlow', 'colorhigh', 'stats')
-		);
+			'perso1' => ['icon', 'exec', 'id', 'display', 'collect', 'value', 'name', 'unite', 'colorlow', 'colorhigh', 'stats'],
+			'perso2' => ['icon', 'exec', 'id', 'display', 'collect', 'value', 'name', 'unite', 'colorlow', 'colorhigh', 'stats'],
+			'perso3' => ['icon', 'exec', 'id', 'display', 'collect', 'value', 'name', 'unite', 'colorlow', 'colorhigh', 'stats'],
+			'perso4' => ['icon', 'exec', 'id', 'display', 'collect', 'value', 'name', 'unite', 'colorlow', 'colorhigh', 'stats']
+		];
 		
 		// Cartes réseau supplémentaires
 		if ($this->getConfiguration('multi_if', '0') == '1') {
@@ -2181,70 +915,44 @@ class Monitoring extends eqLogic {
 				foreach ($network_cards as $if_name) {
 					if (!empty($if_name)) {
 						$if_safe = preg_replace('/[^a-zA-Z0-9]/', '_', $if_name);
-						$cmdToReplace['network_infos_' . $if_safe] = array('icon', 'exec', 'id', 'display', 'collect', 'value');
-						$cmdToReplace['network_' . $if_safe] = array('icon', 'exec', 'id', 'display', 'collect', 'value');
-						$cmdToReplace['network_name_' . $if_safe] = array('exec', 'id');
-						$cmdToReplace['network_ip_' . $if_safe] = array('exec', 'id');
+						$cmdToReplace['network_infos_' . $if_safe] = ['icon', 'exec', 'id', 'display', 'collect', 'value'];
+						$cmdToReplace['network_' . $if_safe] = ['icon', 'exec', 'id', 'display', 'collect', 'value'];
+						$cmdToReplace['network_name_' . $if_safe] = ['exec', 'id'];
+						$cmdToReplace['network_ip_' . $if_safe] = ['exec', 'id'];
 					}
 				}
 			}
 		}
 		
-		// Synology
+		// Synology : volumes affichés selon leur option
 		if ($this->getConfiguration('synology') == '1') {
-			// Arrays of Synology commands to add if the corresponding option is enabled
-			$syno_hddv2_array = array(
-				'syno_hddv2' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddv2_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			$syno_hddv3_array = array(
-				'syno_hddv3' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddv3_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			$syno_hddv4_array = array(
-				'syno_hddv4' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddv4_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			$syno_hddusb_array = array(
-				'syno_hddusb' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddusb_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			$syno_hddesata_array = array(
-				'syno_hddesata' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-				'syno_hddesata_free_percent' => array('exec', 'id', 'colorlow', 'colorhigh', 'stats')
-			);
-
-			// Add the selected Synology command arrays to the main command list
-			if ($this->getConfiguration('synologyv2') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddv2_array);
-			}
-			if ($this->getConfiguration('synologyv3') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddv3_array);
-			}
-			if ($this->getConfiguration('synologyv4') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddv4_array);
-			}
-			if ($this->getConfiguration('synologyusb') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddusb_array);
-			}
-			if ($this->getConfiguration('synologyesata') == '1') {
-				$cmdToReplace = array_merge($cmdToReplace, $syno_hddesata_array);
+			$syno_options = [
+				'synologyv2' => 'syno_hddv2',
+				'synologyv3' => 'syno_hddv3',
+				'synologyv4' => 'syno_hddv4',
+				'synologyusb' => 'syno_hddusb',
+				'synologyesata' => 'syno_hddesata',
+			];
+			foreach ($syno_options as $option => $cmdName) {
+				if ($this->getConfiguration($option) == '1') {
+					$cmdToReplace[$cmdName] = ['icon', 'exec', 'id', 'display', 'collect', 'value', 'name'];
+					$cmdToReplace[$cmdName . '_free_percent'] = ['exec', 'id', 'colorlow', 'colorhigh', 'stats'];
+				} else {
+					// Option décochée : ligne cachée dans le HTML, sans dépendre du script du widget (qui s'arrête en SSH KO).
+					$replace['#' . $cmdName . '_display#'] = 'none';
+				}
 			}
 		}
 
 		// AsusWRT
 		if ($this->getConfiguration('asuswrt') == '1') {
 			// Array of AsusWRT commands to add
-			$asuswrt_array = array(
-			'asus_fw_check' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-			'asus_clients' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-			'asus_wifi_temp' => array('icon', 'exec', 'id', 'display', 'collect', 'value'),
-			'asus_wan0_ip' => array('icon', 'exec', 'id', 'display', 'collect', 'value')
-			);
+			$asuswrt_array = [
+			'asus_fw_check' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
+			'asus_clients' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
+			'asus_wifi_temp' => ['icon', 'exec', 'id', 'display', 'collect', 'value'],
+			'asus_wan0_ip' => ['icon', 'exec', 'id', 'display', 'collect', 'value']
+			];
 
 			// Add the AsusWRT command array to the main command list
 			$cmdToReplace = array_merge($cmdToReplace, $asuswrt_array);
@@ -2272,16 +980,16 @@ class Monitoring extends eqLogic {
 							// Format des tooltips selon la version (dashboard ou mobile)
 							if ($version == 'mobile') {
 								// Format mobile : utilise || au lieu de <br>
-								$title_infos = 'Infos Réseau (' . $if_name . ') || Date valeur : #network_infos_' . $if_safe . '_value# || Date collecte : #network_infos_' . $if_safe . '_collect#';
+								$title_infos = 'Infos Réseau (' . self::widgetText($if_name) . ') || Date valeur : #network_infos_' . $if_safe . '_value# || Date collecte : #network_infos_' . $if_safe . '_collect#';
 								$title_network = 'Trafic Réseau (#network_name_' . $if_safe . '# / #network_ip_' . $if_safe . '#) || Date valeur : #network_' . $if_safe . '_value# || Date collecte : #network_' . $if_safe . '_collect#';
 							} else {
 								// Format dashboard : utilise <br><i>
-								$title_infos = 'Infos Réseau (' . $if_name . ')<br><i>Date de valeur : #network_infos_' . $if_safe . '_value#<br>Date de collecte : #network_infos_' . $if_safe . '_collect#</i>';
+								$title_infos = 'Infos Réseau (' . self::widgetText($if_name) . ')<br><i>Date de valeur : #network_infos_' . $if_safe . '_value#<br>Date de collecte : #network_infos_' . $if_safe . '_collect#</i>';
 								$title_network = 'Trafic Réseau (#network_name_' . $if_safe . '# / #network_ip_' . $if_safe . '#)<br><i>Date de valeur : #network_' . $if_safe . '_value#<br>Date de collecte : #network_' . $if_safe . '_collect#</i>';
 							}
 
 							$multi_network_html .= '
-								<!-- Carte réseau supplémentaire : ' . $if_name . ' -->
+								<!-- Carte réseau supplémentaire : ' . self::widgetText($if_name) . ' -->
 								<div class="tooltips" style="display: #network_infos_' . $if_safe . '_display#;">
 									<span title="' . $title_infos . '" style="width:15px;max-width:15px;max-height:15px;">#network_infos_' . $if_safe . '_icon#</span>
 									<span id="network_infos_' . $if_safe . '#id#"></span>
@@ -2338,41 +1046,35 @@ class Monitoring extends eqLogic {
 		return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $version, $template, 'Monitoring')));
 	}
 
-	public static function getPluginBranch() {
-        $pluginBranch = 'N/A';
-		try {
-			$_updateMonitoring = update::byLogicalId('Monitoring');
-			$pluginBranch = $_updateMonitoring->getConfiguration('version', 'N/A') . ' (' . $_updateMonitoring->getSource() . ')';
+	/**
+	 * Branche installée et sa source (« beta (github) »…), « N/A » si le Core ne connaît pas la mise à jour du plugin.
+	 */
+	public static function getPluginBranch(): string {
+		$update = update::byLogicalId('Monitoring');
+		if (is_object($update)) {
+			$pluginBranch = $update->getConfiguration('version', 'N/A') . ' (' . $update->getSource() . ')';
+		} else {
+			$pluginBranch = 'N/A';
+			log::add(__CLASS__, 'warning', '[BRANCH] Cannot read plugin branch (no update entry)');
 		}
-		catch (\Exception $e) {
-			log::add('Monitoring', 'warning', '[BRANCH] Get ERROR :: ' . $e->getMessage());
-		}
-		log::add('Monitoring', 'info', '[BRANCH] PluginBranch :: ' . $pluginBranch);
-        return $pluginBranch;
-    }
+		log::add(__CLASS__, 'info', '[BRANCH] Plugin branch: ' . $pluginBranch);
+		return $pluginBranch;
+	}
 
-	public static function getPluginVersion() {
-        $pluginVersion = '0.0.0';
-		try {
-			if (!file_exists(dirname(__FILE__) . '/../../plugin_info/info.json')) {
-				log::add('Monitoring', 'warning', '[VERSION] fichier info.json manquant');
-			}
-			$data = json_decode(file_get_contents(dirname(__FILE__) . '/../../plugin_info/info.json'), true);
-			if (!is_array($data)) {
-				log::add('Monitoring', 'warning', '[VERSION] Impossible de décoder le fichier info.json');
-			}
-			try {
-				$pluginVersion = $data['pluginVersion'];
-			} catch (\Exception $e) {
-				log::add('Monitoring', 'warning', '[VERSION] Impossible de récupérer la version du plugin');
-			}
+	/**
+	 * Version du plugin (« pluginVersion » de plugin_info/info.json), « 0.0.0 » si elle est illisible.
+	 */
+	public static function getPluginVersion(): string {
+		$file = __DIR__ . '/../../plugin_info/info.json';
+		$data = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+		$pluginVersion = is_array($data) && is_string($data['pluginVersion'] ?? null) ? $data['pluginVersion'] : null;
+		if ($pluginVersion === null) {
+			$pluginVersion = '0.0.0';
+			log::add(__CLASS__, 'warning', '[VERSION] Cannot read pluginVersion in plugin_info/info.json');
 		}
-		catch (\Exception $e) {
-			log::add('Monitoring', 'warning', '[VERSION] Get ERROR :: ' . $e->getMessage());
-		}
-		log::add('Monitoring', 'info', '[VERSION] PluginVersion :: ' . $pluginVersion);
-        return $pluginVersion;
-    }
+		log::add(__CLASS__, 'info', '[VERSION] Plugin version: ' . $pluginVersion);
+		return $pluginVersion;
+	}
 
 	public function getCmdPerso(string $perso): string {
 		$result = '';
@@ -2387,15 +1089,25 @@ class Monitoring extends eqLogic {
 	}
 
 	/**
-	 * @param array|string $hddCmds Liste de commandes candidates (array) ou commande unique (string) -- union type non utilisable en signature (PHP 8.0+), doc uniquement pour compatibilité PHP 7.4
+	 * Commande qui lit une source locale de type « file » (getCommands) : le chemin peut contenir un motif (?, *), le
+	 * premier fichier trouvé, par ordre alphabétique, est lu (temp?_input : temp1_input) ; '' si aucun ne correspond.
 	 */
-	public function getHDD($hddCmds, string $equipement, string $localOrRemote = 'local', ?string $hostId = '', float $cmd_delay = 0.0) {
+	private static function readFileCommand(string $path): string {
+		$files = glob($path);
+		return empty($files) ? '' : 'cat ' . escapeshellarg($files[0]);
+	}
+
+	/**
+	 * @param array<int|string, array{string, string}>|string $hddCmds commandes candidates ([type, commande] par identifiant) ou commande unique
+	 * @return array{hdd_value: string, hdd_id: int|string}
+	 */
+	public function getHDD(array|string $hddCmds, string $localOrRemote = 'local', ?string $hostId = '', float $cmd_delay = 0.0): array {
 		$result = ['hdd_value' => '', 'hdd_id' => 'N/A'];
 		if (is_array($hddCmds)) {
 			$result['hdd_id'] = 'KO';
 			foreach ($hddCmds as $id => [$type, $command]) {
-				if ($localOrRemote == 'local' && $type == 'file' && file_exists($command)) {
-					$hdd_cmd = "cat " . $command . " 2>/dev/null";
+				if ($localOrRemote == 'local' && $type == 'file') {
+					$hdd_cmd = self::readFileCommand($command);
 				} elseif ($type == 'cmd') {
 					$hdd_cmd = $command;
 				} else {
@@ -2414,11 +1126,15 @@ class Monitoring extends eqLogic {
 		return $result;
 	}
 
-	public function getCPUFreq(array $cpuFreqArray, string $equipement, string $localOrRemote = 'local', ?string $hostId = '', float $cmd_delay = 0.0) {
+	/**
+	 * @param array<int|string, array{string, string}> $cpuFreqArray commandes candidates ([type, commande] par identifiant)
+	 * @return array{cpu_freq: string, cpu_freq_id: int|string}
+	 */
+	public function getCPUFreq(array $cpuFreqArray, string $localOrRemote = 'local', ?string $hostId = '', float $cmd_delay = 0.0): array {
 		$result = ['cpu_freq' => '', 'cpu_freq_id' => 'KO'];
 		foreach ($cpuFreqArray as $id => [$type, $command]) {
-			if ($localOrRemote == 'local' && $type == 'file' && file_exists($command)) {
-				$cpu_freq_cmd = "cat " . $command . " 2>/dev/null";
+			if ($localOrRemote == 'local' && $type == 'file') {
+				$cpu_freq_cmd = self::readFileCommand($command);
 			} elseif ($type == 'cmd') {
 				$cpu_freq_cmd = $command;
 			} else {
@@ -2434,29 +1150,33 @@ class Monitoring extends eqLogic {
 		return $result;
 	}
 
-	public function getCPUTemp(array $tempArray, string $equipement, string $localoudistant = 'local', ?string $hostId = '', float $cmd_delay = 0.0) {
+	/**
+	 * @param array<int|string, array{string, string}> $tempArray commandes candidates ([type, commande] par identifiant)
+	 * @return array{cpu_temp: string, cpu_temp_id: int|string}
+	 */
+	public function getCPUTemp(array $tempArray, string $equipement, string $localoudistant = 'local', ?string $hostId = '', float $cmd_delay = 0.0): array {
 		$result = ['cpu_temp' => '', 'cpu_temp_id' => 'N/A'];
 
 		if ($this->getConfiguration('linux_use_temp_cmd')) {
 			$cpu_temp_cmd = $this->getconfiguration('linux_temp_cmd');
-			log::add('Monitoring','debug', '['. $equipement .']['. ($localoudistant == 'local' ? 'LOCAL' : 'SSH-EXEC') .'] Commande Température (Custom) :: ' . str_replace("\r\n", "\\r\\n", $cpu_temp_cmd));	
+			log::add('Monitoring','debug', '['. $equipement .']['. ($localoudistant == 'local' ? 'LOCAL' : 'SSH-EXEC') .'] Temperature command (Custom) :: ' . str_replace("\r\n", "\\r\\n", $cpu_temp_cmd));	
 			$cpu_temp = trim($cpu_temp_cmd) !== '' ? ($localoudistant == 'local' ? $this->execSRV($cpu_temp_cmd, 'CPUTemp-Custom', true, $cmd_delay) : $this->execSSH($hostId, $cpu_temp_cmd, 'CPUTemp-Custom', $cmd_delay)) : '';
 			$result['cpu_temp_id'] = 'KO';
-			if (!empty($cpu_temp)) {
+			if (!empty($cpu_temp) && $this->isPlausibleTemp($cpu_temp, $equipement, 'CPUTemp-Custom')) {
 				$result = ['cpu_temp' => $cpu_temp, 'cpu_temp_id' => 'Custom'];
 			}
 		} elseif (is_array($tempArray)) {
 			$result['cpu_temp_id'] = 'KO';
 			foreach ($tempArray as $id => [$type, $command]) {
-				if ($localoudistant == 'local' && $type == 'file' && file_exists($command)) {
-					$cpu_temp_cmd = "cat " . $command . " 2>/dev/null";
+				if ($localoudistant == 'local' && $type == 'file') {
+					$cpu_temp_cmd = self::readFileCommand($command);
 				} elseif ($type == 'cmd') {
 					$cpu_temp_cmd = $command;
 				} else {
 					$cpu_temp_cmd = '';
 				}
 				$cpu_temp = trim($cpu_temp_cmd) !== '' ? ($localoudistant == 'local' ? $this->execSRV($cpu_temp_cmd, 'CPUTemp-' . $id, true, $cmd_delay) : $this->execSSH($hostId, $cpu_temp_cmd, 'CPUTemp-' . $id, $cmd_delay)) : '';
-				if (!empty($cpu_temp)) {
+				if (!empty($cpu_temp) && $this->isPlausibleTemp($cpu_temp, $equipement, 'CPUTemp-' . $id)) {
 					$result = ['cpu_temp' => $cpu_temp, 'cpu_temp_id' => $id];
 					break;
 				}
@@ -2464,26 +1184,89 @@ class Monitoring extends eqLogic {
 		}
 		return $result;
 	}
-	
-	public function getSynoVersion(string $_version, string $_syno_model, string $_equipement) {
-		$result = '';
 
+	/**
+	 * Retire de l'envoi les commandes des valeurs non relevées : elles gardent leur dernière valeur, et leur date de
+	 * collecte n'avance plus. Au changement d'état, une seule ligne : avertissement quand une valeur relevée au relevé
+	 * précédent ne l'est plus, information quand elle revient ; rien d'autre qu'une ligne de debug pour une valeur qui
+	 * n'a pas été relevée avant (aucune source, comme la température d'une machine virtuelle). État gardé dans le cache
+	 * de l'équipement.
+	 *
+	 * @param array<string, mixed> $dataresult valeurs à envoyer, par commande
+	 * @param array<string, int> $stats précision des statistiques, par commande
+	 * @param array<string, array{bool, list<string>}> $groups valeur relevée ou non et ses commandes, par nom de valeur
+	 */
+	private function publishOnlyRead(array &$dataresult, array &$stats, array $groups, string $equipement): void {
+		$states = $this->getCache('readStates', []);
+		if (!is_array($states)) {
+			$states = [];
+		}
+		foreach ($groups as $label => [$read, $keys]) {
+			$previous = $states[$label] ?? null;
+			if ($read) {
+				if ($previous === false) {
+					log::add('Monitoring', 'info', '[' . $equipement . '][VALUES] ' . $label . ': value read again');
+				}
+				$states[$label] = true;
+				continue;
+			}
+			foreach ($keys as $key) {
+				unset($dataresult[$key], $stats[$key]);
+			}
+			if ($previous === true) {
+				log::add('Monitoring', 'warning', '[' . $equipement . '][VALUES] ' . $label . ': no value on this collection, last value kept');
+			} else {
+				log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] ' . $label . ': no value, commands not updated');
+			}
+			$states[$label] = false;
+		}
+		$this->setCache('readStates', $states);
+	}
+
+	/**
+	 * Température relevée plausible, de -40 à 150 °C une fois convertie (formatTemp) : une lecture aberrante, comme
+	 * -263200 renvoyé par moments par la zone ACPI de certains BIOS, est écartée (journalisée en debug) et la source
+	 * suivante est essayée.
+	 */
+	private function isPlausibleTemp(string $value, string $equipement, string $source): bool {
+		// Une valeur qui ne commence pas par un nombre (« N/A ») n'est pas lue comme 0 °C ; « +45.0°C » ou « 45,5 » restent lus
+		if (preg_match('/^\s*[+-]?[0-9]/', $value) !== 1) {
+			log::add('Monitoring', 'debug', '[' . $equipement . '][CPUTemp] ' . $source . ': value discarded (' . self::maskSecrets(trim($value)) . ', not a number)');
+			return false;
+		}
+		$celsius = $this->formatTemp($value);
+		if ($celsius >= -40 && $celsius <= 150) {
+			return true;
+		}
+		log::add('Monitoring', 'debug', '[' . $equipement . '][CPUTemp] ' . $source . ': value discarded (' . $value . ', outside -40 to 150 °C)');
+		return false;
+	}
+	
+	/**
+	 * Nom de la version DSM (« DSM 7.2-64570 Update 1 (DS220+) ») d'après /etc.defaults/VERSION, lu sous la forme
+	 * clé=valeur&… ; « DSM (modèle) », avec un avertissement, si la version ou le build manque ou n'est pas du texte.
+	 */
+	public function getSynoVersion(string $_version, string $_syno_model, string $_equipement): string {
 		parse_str($_version, $syno_version_array);
 		log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Parse version :: OK');
-		
-		if (isset($syno_version_array['productversion'], $syno_version_array['buildnumber'], $syno_version_array['smallfixnumber'])) {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Version :: DSM '.$syno_version_array['productversion'].'-'.$syno_version_array['buildnumber'].' Update '.$syno_version_array['smallfixnumber']);
-			$syno_version_TXT = 'DSM '.$syno_version_array['productversion'].'-'.$syno_version_array['buildnumber'].' Update '.$syno_version_array['smallfixnumber'];
-		} elseif (isset($syno_version_array['productversion'], $syno_version_array['buildnumber'])) {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Version (Version-Build) :: DSM '.$syno_version_array['productversion'].'-'.$syno_version_array['buildnumber']);
-			$syno_version_TXT = 'DSM '.$syno_version_array['productversion'].'-'.$syno_version_array['buildnumber'];
+		// parse_str donne un tableau pour « clé[]=… » : seules les valeurs texte sont reprises
+		[$productVersion, $buildNumber, $smallFixNumber] = array_map(
+			fn (string $key) => is_string($syno_version_array[$key] ?? null) ? $syno_version_array[$key] : null,
+			['productversion', 'buildnumber', 'smallfixnumber']
+		);
+
+		if ($productVersion !== null && $buildNumber !== null && $smallFixNumber !== null) {
+			$syno_version_TXT = 'DSM ' . $productVersion . '-' . $buildNumber . ' Update ' . $smallFixNumber;
+			log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Version :: ' . $syno_version_TXT);
+		} elseif ($productVersion !== null && $buildNumber !== null) {
+			$syno_version_TXT = 'DSM ' . $productVersion . '-' . $buildNumber;
+			log::add('Monitoring', 'debug', '['. $_equipement .'][DSM/SRM] Version (Version-Build) :: ' . $syno_version_TXT);
 		} else {
-			log::add('Monitoring', 'error', '['. $_equipement .'][DSM/SRM] Version :: KO');
+			log::add('Monitoring', 'warning', '['. $_equipement .'][DSM/SRM] Version :: KO');
 			$syno_version_TXT = 'DSM';
 		}
-		
-		$result = $syno_version_TXT . ' (' . trim($_syno_model) . ')';
-		return $result;
+
+		return $syno_version_TXT . ' (' . trim($_syno_model) . ')';
 	}
 
 	public function getStats(cmd $cmd, string $cmdName, int $precision = 2): ?string {
@@ -2494,9 +1277,9 @@ class Monitoring extends eqLogic {
 				$historyStatistique = $cmd->getStatistique($startHist, date('Y-m-d H:i:s'));
 				if ($historyStatistique['avg'] == 0 && $historyStatistique['min'] == 0 && $historyStatistique['max'] == 0) {
 					$cmd_value = $cmd->execCmd();
-					$cmd->setConfiguration($cmdName . '_averageHistory', round(floatval($cmd_value), $precision));
-					$cmd->setConfiguration($cmdName . '_minHistory', round(floatval($cmd_value), $precision));
-					$cmd->setConfiguration($cmdName . '_maxHistory', round(floatval($cmd_value), $precision));
+					$cmd->setConfiguration($cmdName . '_averageHistory', round((float) $cmd_value, $precision));
+					$cmd->setConfiguration($cmdName . '_minHistory', round((float) $cmd_value, $precision));
+					$cmd->setConfiguration($cmdName . '_maxHistory', round((float) $cmd_value, $precision));
 					$cmd->save();
 				} else {
 					$cmd->setConfiguration($cmdName . '_averageHistory', round($historyStatistique['avg'], $precision));
@@ -2507,7 +1290,7 @@ class Monitoring extends eqLogic {
 				// Tendance
 				if ($this->getConfiguration('stats_tendance', '0') == '1') {
 					$tendance = $cmd->getTendance($startHist, date('Y-m-d H:i:s'));
-					$tendanceEntry = $cmd->getName() . ' = ' . strval($tendance);
+					$tendanceEntry = $cmd->getName() . ' = ' . (string) $tendance;
 					if ($tendance > config::byKey('historyCalculTendanceThresholddMax')) {
 						$cmd->setConfiguration($cmdName . '_tendance', 'arrow-up');
 					} elseif ($tendance < config::byKey('historyCalculTendanceThresholddMin')) {
@@ -2529,72 +1312,55 @@ class Monitoring extends eqLogic {
 				$cmd->save();
 			}
 		} catch (Exception $e) {
-			log::add('Monitoring', 'error', '[' . $this->getName() . '][getStats] ' . $e->getMessage());
+			log::add('Monitoring', 'error', '[' . $this->getName() . '][getStats] ' . self::maskSecrets($e->getMessage()));
 		}
 		return $tendanceEntry;
 	}
 
-	public function getDefaultIcon(string $cmdName) {
-		$icon = '';
-		switch ($cmdName) {
-			case 'distri_name':
-				$icon = '<i class="fab fa-linux"></i>';
-				break;
-			case 'load_avg':
-				$icon = '<i class="fas fa-chart-line"></i>';
-				break;
-			case 'uptime':
-				$icon = '<i class="fas fa-hourglass-half"></i>';
-				break;
-			case 'hdd':
-				$icon = '<i class="fas fa-hdd"></i>';
-				break;
-			case 'memory':
-				$icon = '<i class="fas fa-database"></i>';
-				break;
-			case 'swap':
-				// $icon = '<i class="fas fa-exchange-alt"></i>';
-				$icon = '<i class="fas fa-layer-group"></i>';
-				break;
-			case 'network':
-				$icon = '<i class="fas fa-network-wired"></i>';
-				break;
-			case 'network_infos':
-				$icon = '<i class="fas fas fa-ethernet"></i>';
-				break;
-			case 'cpu':
-				$icon = '<i class="fas fa-microchip"></i>';
-				break;
-			case 'syno_hddv2':
-			case 'syno_hddv3':
-			case 'syno_hddv4':
-				$icon = '<i class="far fa-hdd"></i>';
-				break;
-			case 'syno_hddusb':
-			case 'syno_hddesata':
-				$icon = '<i class="fab fa-usb"></i>';
-				break;
-			case 'perso1':
-			case 'perso2':
-			case 'perso3':
-			case 'perso4':
-				$icon = '<i class="fas fa-cogs"></i>';
-				break;
-			default:
-				$icon = '';
-				break;
-		}
-		return $icon;
+	public function getDefaultIcon(string $cmdName): string {
+		return match ($cmdName) {
+			'distri_name' => '<i class="fab fa-linux"></i>',
+			'load_avg' => '<i class="fas fa-chart-line"></i>',
+			'uptime' => '<i class="fas fa-hourglass-half"></i>',
+			'hdd' => '<i class="fas fa-hdd"></i>',
+			'memory' => '<i class="fas fa-database"></i>',
+			'swap' => '<i class="fas fa-layer-group"></i>',
+			'network' => '<i class="fas fa-network-wired"></i>',
+			'network_infos' => '<i class="fas fas fa-ethernet"></i>',
+			'cpu' => '<i class="fas fa-microchip"></i>',
+			'syno_hddv2', 'syno_hddv3', 'syno_hddv4' => '<i class="far fa-hdd"></i>',
+			'syno_hddusb', 'syno_hddesata' => '<i class="fab fa-usb"></i>',
+			'perso1', 'perso2', 'perso3', 'perso4' => '<i class="fas fa-cogs"></i>',
+			default => '',
+		};
 	}
 
-	public function getCmdReplace(string $cmdName, array $cmdOptions, array &$replace) {
+	/**
+	 * Texte inséré dans un template de widget, par liste blanche : lettres et chiffres de toutes les langues, espace et
+	 * « . , : ; % ( ) / + = @ _ - » gardés ; tout autre caractère devient une entité numérique (&#…;). Sûr dans le HTML,
+	 * un attribut, une chaîne ou un gabarit JavaScript, sans mot-clé du template ; affiché à l'identique (le navigateur
+	 * décode les entités). Une séquence UTF-8 invalide est remplacée par « ? ».
+	 */
+	public static function widgetText(mixed $value): string {
+		return preg_replace_callback(
+			'/[^\p{L}\p{M}\p{N} .,:;%()\/+=@_-]/u',
+			fn(array $m) => '&#' . mb_ord($m[0], 'UTF-8') . ';',
+			mb_scrub((string) $value, 'UTF-8')
+		) ?? '';
+	}
+
+	/**
+	 * @param list<string> $cmdOptions éléments du widget à remplir pour cette commande (icon, value…)
+	 * @param array<string, mixed> $replace remplacements du modèle du widget, complétés
+	 */
+	public function getCmdReplace(string $cmdName, array $cmdOptions, array &$replace): void {
 		$cmd = $this->getCmd(null, $cmdName);
 		$isCmdObject = is_object($cmd);
 		$cmdNamePrefix = '#' . $cmdName;
 
 		$optionActions = [
 			'exec' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace) {
-				$replace[$cmdNamePrefix . '#'] = $isCmdObject ? $cmd->execCmd() : '';
+				$replace[$cmdNamePrefix . '#'] = $isCmdObject ? self::widgetText($cmd->execCmd()) : '';
 			},
 			'id' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace) {
 				$replace[$cmdNamePrefix . '_id#'] = $isCmdObject ? $cmd->getId() : '';
@@ -2618,10 +1384,10 @@ class Monitoring extends eqLogic {
 				$replace[$cmdNamePrefix . '_custom#'] = $this->getConfiguration('pull_use_custom', '0');
 			},
 			'name' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace) {
-				$replace[$cmdNamePrefix . '_name#'] = $isCmdObject ? $cmd->getName() : '';
+				$replace[$cmdNamePrefix . '_name#'] = $isCmdObject ? self::widgetText($cmd->getName()) : '';
 			},
-			'unite' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace, $cmdName) {
-				$replace[$cmdNamePrefix . '_unite#'] = $isCmdObject ? $cmd->getUnite() : '';
+			'unite' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace) {
+				$replace[$cmdNamePrefix . '_unite#'] = $isCmdObject ? self::widgetText($cmd->getUnite()) : '';
 			},
 			'colorlow' => function() use ($isCmdObject, $cmd, $cmdNamePrefix, &$replace, $cmdName) {
 				$replace[$cmdNamePrefix . '_colorlow#'] = $isCmdObject ? $cmd->getConfiguration($cmdName . '_colorlow') : '';
@@ -2646,16 +1412,19 @@ class Monitoring extends eqLogic {
 			if (isset($optionActions[$option])) {
 				$optionActions[$option]();
 			} else {
-				log::add('Monitoring', 'error', '[' . $this->getName() . '][CmdReplace] Option inconnue :: ' . $option);
+				log::add('Monitoring', 'error', '[' . $this->getName() . '][CmdReplace] Unknown option :: ' . $option);
 			}
 		}
 	}
 
-	public function getLocalArchKeys() {
+	/**
+	 * @return array{string, string, string, string} clé d'architecture, sous-clé, type de détection, architecture du processeur (ARMv)
+	 */
+	public function getLocalArchKeys(): array {
 		[$archKey, $archSubKey, $archKeyType, $ARMv] = ['unknown', '', 'Unknown', ''];
 
 		// ARMv
-		$ARMv_cmd = "LC_ALL=C lscpu 2>/dev/null | awk -F':' '/Architecture/ { print $2 }' | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
+		$ARMv_cmd = "LC_ALL=C lscpu | awk -F':' '/Architecture/ { print $2 }' | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
 		$ARMv = $this->execSRV($ARMv_cmd, 'ARMv');
 		$foundARMv = false;
 		if (!empty($ARMv)) {
@@ -2670,13 +1439,11 @@ class Monitoring extends eqLogic {
 		}
 
 		// Search LXC
-		$detect_virt_cmd = "systemd-detect-virt 2>/dev/null | cat";
+		$detect_virt_cmd = "systemd-detect-virt | cat";
 		$detect_virt = $this->execSRV($detect_virt_cmd, 'DetectVirt');
 		$lxcValues = ['LXC', 'KVM'];
-		$foundLXC = false;
 		foreach ($lxcValues as $lxcValue) {
 			if (stripos($detect_virt, $lxcValue) !== false) {
-				$foundLXC = true;
 				if ($foundARMv) {
 					$archSubKey = $lxcValue;
 					$archKeyType .= ' + ' . $lxcValue;
@@ -2692,7 +1459,10 @@ class Monitoring extends eqLogic {
 		return [$archKey, $archSubKey, $archKeyType, $ARMv];
 	}
 
-	public function getRemoteArchKeys(string $hostId, string $osType = '') {
+	/**
+	 * @return array{string, string, string, string, string} clé d'architecture, sous-clé, type de détection, architecture du processeur (ARMv), nom de la distribution
+	 */
+	public function getRemoteArchKeys(string $hostId, string $osType = ''): array {
 		[$archKey, $archSubKey, $archKeyType, $ARMv, $distri_name_value] = ['unknown', '', 'Unknown', '', ''];
 		
 		if ($osType == 'Synology') {
@@ -2712,7 +1482,7 @@ class Monitoring extends eqLogic {
 			$archKeyType = 'AsusWRT';
 		} else {
 			// ARMv
-			$ARMv_cmd = "LC_ALL=C lscpu 2>/dev/null | awk -F':' '/Architecture/ { print $2 }' | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
+			$ARMv_cmd = "LC_ALL=C lscpu | awk -F':' '/Architecture/ { print $2 }' | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
 			$ARMv = $this->execSSH($hostId, $ARMv_cmd, 'ARMv');
 
 			$foundARMv = false;
@@ -2729,7 +1499,7 @@ class Monitoring extends eqLogic {
 			}
 
 			// Search LXC
-			$detect_virt_cmd = "systemd-detect-virt 2>/dev/null | cat";
+			$detect_virt_cmd = "systemd-detect-virt | cat";
 			$detect_virt = $this->execSSH($hostId, $detect_virt_cmd, 'DetectVirt');
 
 			$lxcValues = ['LXC', 'KVM'];
@@ -2751,7 +1521,7 @@ class Monitoring extends eqLogic {
 
 			if (!$foundLXC) {
 				// Search with distri_name
-				$distri_name_cmd = "awk -F'=' '/^PRETTY_NAME/ { print $2 }' /etc/*-release 2>/dev/null | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
+				$distri_name_cmd = sprintf(self::RELEASE_COMMAND, '^PRETTY_NAME');
 				$distri_name_value = $this->execSSH($hostId, $distri_name_cmd, 'DistriName');
 
 				// Search for specific distribution in distri_name_value
@@ -2773,7 +1543,7 @@ class Monitoring extends eqLogic {
 				}
 				if (!$foundDistri) {
 					// Search with uname
-					$uname_cmd = "uname -a 2>/dev/null";
+					$uname_cmd = "uname -a";
 					$uname = $this->execSSH($hostId, $uname_cmd, 'uname');
 					$unameValues = ['medion'];
 					foreach ($unameValues as $unameValue) {
@@ -2795,7 +1565,11 @@ class Monitoring extends eqLogic {
 		return [$archKey, $archSubKey, $archKeyType, $ARMv, $distri_name_value];
 	}
 
-	public function getCommands(string $key, string $subKey = '', string $cartereseau = '', array $cartesreseau_multi = [], string $confLocalorRemote = 'local') {
+	/**
+	 * @param array<string, string> $cartesreseau_multi cartes réseau supplémentaires (nom sûr => nom de la carte)
+	 * @return array<string, mixed> commande de chaque relevé, par nom
+	 */
+	public function getCommands(string $key, string $subKey = '', string $cartereseau = '', array $cartesreseau_multi = [], string $confLocalorRemote = 'local'): array {
 		if (!empty($subKey)) {
 			log::add('Monitoring', 'debug', '['. $this->getName() .'][getCommands] Key / SubKey (LocalorRemote) :: ' . $key . ' / ' . $subKey . ' (' . $confLocalorRemote . ')');
 		} else {
@@ -2804,45 +1578,54 @@ class Monitoring extends eqLogic {
 		
 		// Cmd Templates
 		
-		$hdd_command = "LC_ALL=C df -lP 2>/dev/null | grep '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
+		$hdd_command = "LC_ALL=C df -lP | grep '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
 		// Lorsque l'option -l n'est pas disponible
-		$hdd_command_alt = "LC_ALL=C df -P 2>/dev/null | grep '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
+		$hdd_command_alt = "LC_ALL=C df -P | grep '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
 		// pour les QNAP, on utilise l'option -kP
-		$hdd_command_qnap = "LC_ALL=C df -kP 2>/dev/null | grep -E '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
+		$hdd_command_qnap = "LC_ALL=C df -kP | grep -E '%s' | head -1 | awk '{ print $2,$3,$4,$5 }'";
 
-		$distri_bits_command = "getconf LONG_BIT 2>/dev/null";
+		$distri_bits_command = "getconf LONG_BIT";
 		// Lorsque la commande getconf n'est pas disponible
 		$distri_bits_command_alt = "uname -m | grep -q '64' && echo \"64\" || echo \"32\"";
 
-		$memory_command = "LC_ALL=C free 2>/dev/null | grep 'Mem' | head -1 | awk '{ print $2,$3,$4,$6,$7 }'";
-		$swap_command = "LC_ALL=C free 2>/dev/null | awk -F':' '/Swap/ { print $2 }' | awk '{ print $1,$2,$3}'";
-		$network_command = "cat /proc/net/dev 2>/dev/null | grep \"%s:\" | awk '{ print $1,$2,$10 }' | awk -v ORS=\"\" '{ gsub(/:/, \"\"); print }'";
-		$network_ip_command = "LC_ALL=C ip -o -f inet a 2>/dev/null | grep \"%s \" | awk '{ print $4 }' | awk -v ORS=\"\" '{ gsub(/\/[0-9]+/, \"\"); print }'";
-		$network_freebsd_command = "netstat -b -i -n -f inet | grep '%s' | awk -v ORS=\"\" '{ print $1,$8,$11 }'";
-		$network_ip_freebsd_command = "ifconfig -u %s | awk -v ORS=\"\" '/inet / { print $2 }'";
-		$load_avg_command = "cat /proc/loadavg 2>/dev/null";
-		$uptime_command = "awk '{ print $1 }' /proc/uptime 2>/dev/null | awk -v ORS=\"\" '{ gsub(/^[[:space:]]+|[[:space:]]+$/, \"\"); print }'";
-		$release_command = "awk -F'=' '/%s/ { print $2 }' /etc/*-release 2>/dev/null | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
+		// Mémoire et swap sous Linux, en une seule lecture (FreeBSD a ses propres commandes, plus bas) : champs utiles de
+		// /proc/meminfo (valeurs du noyau, en Ko, jamais traduites, quelle que soit la version de free), « Nom: valeur » sur
+		// une ligne ; les calculs sont faits par formatMemory() et formatSwap(), chacune sur ses champs
+		$memory_command = "awk -v ORS=' ' '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable|Shmem|SwapTotal|SwapFree):/ { print $1, $2 }' /proc/meminfo";
+		// Carte réseau trouvée par son nom exact (ni un VLAN eth0.100@eth0, ni un nom proche comme veth0), une seule ligne
+		// ou une seule adresse ; /proc/net/dev : « nom: » suivi ou non d'une espace (le premier « : » devient une espace)
+		$network_command = "awk -v iface=\"%s\" '{ sub(/:/, \" \") } $1 == iface { print $1, $2, $10; exit }' /proc/net/dev";
+		$network_ip_command = "LC_ALL=C ip -o -f inet a | awk -v iface=\"%s\" '$2 == iface { sub(/\/.*/, \"\", $4); print $4; exit }'";
+		$network_freebsd_command = "netstat -b -i -n -f inet | awk -v iface=\"%s\" '$1 == iface { print $1, $8, $11; exit }'";
+		$network_ip_freebsd_command = "ifconfig -u %s | awk '/inet / { print $2; exit }'";
+		// Zone thermique du processeur Intel, choisie par son type (le numéro d'une zone varie : ACPI, carte Wi-Fi…) ; « : »
+		// final : code de retour 0 quand la zone n'existe pas
+		$x86_pkg_temp_command = 'for z in /sys/class/thermal/thermal_zone*; do [ "$(cat $z/type 2>/dev/null)" = x86_pkg_temp ] && cat $z/temp && break; done; :';
+		// lm-sensors : ligne « Package » du premier processeur (une par processeur)
+		$sensors_package_command = "LC_ALL=C sensors | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4); exit } }'";
+		$load_avg_command = "cat /proc/loadavg";
+		$uptime_command = "awk '{ print $1 }' /proc/uptime";
+		$release_command = self::RELEASE_COMMAND;
 		
 		$cpu_freq_x86_array = [
-			1 => ['cmd', "LC_ALL=C lscpu 2>/dev/null | grep -Ei '^CPU( max)? MHz' | awk '{ print \$NF }'"], // OK pour LXC Linux, Proxmox, Debian 10/11
-			2 => ['cmd', "cat /proc/cpuinfo 2>/dev/null | grep -i '^cpu MHz' | head -1 | cut -d':' -f2 | awk '{ print \$NF }'"] // OK pour Debian 10,11,12, Ubuntu 22.04, pve-debian12
+			1 => ['cmd', "LC_ALL=C lscpu | grep -Ei '^CPU( max)? MHz' | awk '{ print \$NF }'"], // OK pour LXC Linux, Proxmox, Debian 10/11
+			2 => ['cmd', "awk 'tolower($0) ~ /^cpu mhz/ { print \$NF; exit }' /proc/cpuinfo"] // OK pour Debian 10,11,12, Ubuntu 22.04, pve-debian12
 		];
 		$cpu_freq_arm_array = [
-			1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null"],
-			2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"],
+			1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"],
+			2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"],
 		];
 
 		$cpu_temp_zone0_array = [
-			1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"]
+			1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp"]
 		];
 
-		$cpu_nb_x86_command = "LC_ALL=C lscpu 2>/dev/null | grep '^CPU(s):' | awk '{ print \$NF }'";
-		$cpu_nb_aarch64_command = "LC_ALL=C lscpu 2>/dev/null | grep '^CPU(s):' | awk '{ print $2 }'";
-		$cpu_nb_arm6l_command = "LC_ALL=C lscpu 2>/dev/null | grep 'CPU(s):' | awk '{ print $2 }'";
-		$cpu_nb_arm_command = "grep 'model name' /proc/cpuinfo 2>/dev/null | wc -l";
+		// Nombre de processeurs : ligne « CPU(s): » de lscpu (pas « NUMA node0 CPU(s): ») ; sans lscpu, lignes
+		// « processor » de /proc/cpuinfo
+		$cpu_nb_lscpu_command = "LC_ALL=C lscpu | awk '/^CPU\\(s\\):/ { print \$2; exit }'";
+		$cpu_nb_cpuinfo_command = "grep -c '^processor' /proc/cpuinfo";
 
-		$pcp_version_command = "awk -F'=' '/^PCPVERS/ { print $2 }' /usr/local/etc/pcp/pcpversion.cfg | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'";
+		$pcp_version_command = "awk -F'=' '/^PCPVERS/ { gsub(/\"/, \"\", $2); print $2; exit }' /usr/local/etc/pcp/pcpversion.cfg";
 
 		// Local
 		$cmdLocalCommon = [
@@ -2852,7 +1635,6 @@ class Monitoring extends eqLogic {
 			'uptime' => $uptime_command,
 			'load_avg' => $load_avg_command,
 			'memory' => $memory_command,
-			'swap' => $swap_command,
 			'hdd' => sprintf($hdd_command, '/$'),
 			'network' => sprintf($network_command, $cartereseau), // on récupère le nom de la carte en plus pour l'afficher dans les infos
 			'network_ip' => sprintf($network_ip_command, $cartereseau),
@@ -2869,29 +1651,28 @@ class Monitoring extends eqLogic {
 		// Local Specific
 		$cmdLocalSpecific = [
 			'x86_64' => [
-				'cpu_nb' => $cpu_nb_x86_command,
+				'cpu_nb' => $cpu_nb_lscpu_command,
 				'cpu_freq' => $cpu_freq_x86_array,
 				'cpu_temp' => [
-					1 => ['file', "/sys/devices/virtual/thermal/thermal_zone0/temp"], // OK Dell Wyse
-					2 => ['file', "/sys/devices/platform/coretemp.0/hwmon/hwmon0/temp?_input"], // OK AOpen DE2700
-					3 => ['cmd', "timeout 3 cat $(find /sys/devices/* -name temp*_input | head -1) 2>/dev/null"], // OK AMD Ryzen
-					4 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"], // OK by sensors
-					5 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"MB Temperature\")) { printf(\"%f\",$3);} }'"] // OK by sensors MB
+					// Capteurs du processeur seulement (ni zone thermique choisie par son numéro, ni premier capteur venu)
+					1 => ['file', "/sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input"], // Intel (coretemp) ; temp1 : processeur entier (Package)
+					2 => ['file', "/sys/bus/pci/drivers/k10temp/*/hwmon/hwmon*/temp1_input"], // AMD Ryzen, EPYC (k10temp) : Tctl
+					3 => ['cmd', $x86_pkg_temp_command], // Intel sans capteur coretemp exposé
+					4 => ['cmd', $sensors_package_command] // lm-sensors : ligne Package
 				],
 			],
 			'aarch64' => [
-				'cpu_nb' => $cpu_nb_aarch64_command,
+				'cpu_nb' => $cpu_nb_lscpu_command,
 				'cpu_freq' => [
 					1 => ['file', "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"], 
 					2 => ['file', "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"]
 				],
 				'cpu_temp' => [
-					1 => ['file', "/sys/class/thermal/thermal_zone0/temp"], // OK RPi2/3, Odroid
-					2 => ['file', "/sys/devices/platform/sunxi-i2c.0/i2c-0/0-0034/temp1"] // OK Banana Pi (Cubie sûrement un jour...)
+					1 => ['file', "/sys/class/thermal/thermal_zone0/temp"] // OK RPi2/3, Odroid : zone du processeur (cpu-thermal)
 				],
 			],
 			'armv6l' => [
-				'cpu_nb' => $cpu_nb_arm6l_command,
+				'cpu_nb' => $cpu_nb_lscpu_command,
 				'cpu_freq' => [
 					1 => ['file', "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"],
 					2 => ['file', "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"]
@@ -2902,7 +1683,7 @@ class Monitoring extends eqLogic {
 			],
 			'KVM' => [
 				// KVM :: SubKey (détecté via ARMv, mais la commande CPU renvoie par défaut ceux de l'hôte)
-				'cpu_nb' => "nproc 2>/dev/null",
+				'cpu_nb' => "nproc",
 			],
 		];
 
@@ -2916,7 +1697,6 @@ class Monitoring extends eqLogic {
 			'uptime' => $uptime_command,
 			'load_avg' => $load_avg_command,
 			'memory' => $memory_command,
-			'swap' => $swap_command,
 			'network' => sprintf($network_command, $cartereseau), // on récupère le nom de la carte en plus pour l'afficher dans les infos
 			'network_ip' => sprintf($network_ip_command, $cartereseau),
 		];
@@ -2935,10 +1715,10 @@ class Monitoring extends eqLogic {
 				'distri_bits' => ['cmd', $distri_bits_command],
 				'distri_name' => ['cmd', sprintf($release_command, '^PRETTY_NAME')],
 				'os_version' => sprintf($release_command, '^VERSION_ID'),
-				'cpu_nb' => $cpu_nb_arm6l_command,
+				'cpu_nb' => $cpu_nb_lscpu_command,
 				'cpu_freq' => [
-					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null"],
-					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"]
+					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"],
+					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"]
 				],
 				'cpu_temp' => $cpu_temp_zone0_array,
 				'hdd' => sprintf($hdd_command, '/$')
@@ -2947,14 +1727,13 @@ class Monitoring extends eqLogic {
 				'distri_bits' => ['cmd', $distri_bits_command],
 				'distri_name' => ['cmd', sprintf($release_command, '^PRETTY_NAME')],
 				'os_version' => sprintf($release_command, '^VERSION_ID'),
-				'cpu_nb' => $cpu_nb_aarch64_command,
+				'cpu_nb' => $cpu_nb_lscpu_command,
 				'cpu_freq' => [
-					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null"],
-					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"]
+					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"],
+					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"]
 				],
 				'cpu_temp' => [				
-					1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"], // OK RPi2
-					2 => ['cmd', "cat /sys/devices/platform/sunxi-i2c.0/i2c-0/0-0034/temp1_input 2>/dev/null"] // OK Banana Pi (Cubie sûrement un jour...)
+					1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp"] // OK RPi2 : zone du processeur (cpu-thermal)
 				],
 				'hdd' => sprintf($hdd_command, '/$')
 			],
@@ -2962,15 +1741,14 @@ class Monitoring extends eqLogic {
 				'distri_bits' => ['cmd', $distri_bits_command],
 				'distri_name' => ['cmd', sprintf($release_command, '^PRETTY_NAME')],
 				'os_version' => sprintf($release_command, '^VERSION_ID'),
-				'cpu_nb' => $cpu_nb_x86_command,
+				'cpu_nb' => $cpu_nb_lscpu_command,
 				'cpu_freq' => $cpu_freq_x86_array,
 				'cpu_temp' => [
-					1 => ['cmd', "cat /sys/devices/virtual/thermal/thermal_zone0/temp 2>/dev/null"], // Default
-					2 => ['cmd', "cat /sys/devices/virtual/thermal/thermal_zone1/temp 2>/dev/null"], // Default Zone 1
-					3 => ['cmd', "cat /sys/devices/platform/coretemp.0/hwmon/hwmon0/temp?_input 2>/dev/null"], // OK AOpen DE2700
-					4 => ['cmd', "timeout 3 cat $(find /sys/devices/* -name temp*_input | head -1) 2>/dev/null"], // OK Search temp?_input
-					5 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"Package\")) { printf(\"%f\",$4);} }'"], // OK by sensors
-					6 => ['cmd', "LC_ALL=C sensors 2>/dev/null | awk '{if (match($0, \"MB Temperature\")) { printf(\"%f\",$3);} }'"] // OK by sensors
+					// Capteurs du processeur seulement (ni zone thermique choisie par son numéro, ni premier capteur venu)
+					1 => ['cmd', "cat /sys/devices/platform/coretemp.0/hwmon/hwmon*/temp?_input | head -1"], // Intel (coretemp) ; temp1 : processeur entier (Package)
+					2 => ['cmd', "cat /sys/bus/pci/drivers/k10temp/*/hwmon/hwmon*/temp1_input | head -1"], // AMD Ryzen, EPYC (k10temp) : Tctl
+					3 => ['cmd', $x86_pkg_temp_command], // Intel sans capteur coretemp exposé
+					4 => ['cmd', $sensors_package_command] // lm-sensors : ligne Package
 				],
 				'hdd' => [
 					1 => ['cmd', sprintf($hdd_command, '/$')],
@@ -2984,54 +1762,49 @@ class Monitoring extends eqLogic {
 			],
 			'KVM' => [
 				// KVM :: SubKey (détecté via ARMv comme x86_64, mais la commande CPU renvoie par défaut ceux de l'hôte)
-				'cpu_nb' => "nproc 2>/dev/null",
+				'cpu_nb' => "nproc",
 			],
 			'piCorePlayer' => [ // distri_name
-				'ARMv' => ['cmd', "uname -m 2>/dev/null"],
-				'distri_bits' => ['cmd', "uname -m | grep -q '64' && echo \"64\" || echo \"32\""],
-				// 'distri_name' => ['cmd', "uname -a 2>/dev/null | awk '{ print $2,$3 }'"],
+				'ARMv' => ['cmd', "uname -m"],
+				'distri_bits' => ['cmd', $distri_bits_command_alt],
 				'distri_name' => ['cmd', $pcp_version_command],
-				// 'os_version' => sprintf($release_command, '^VERSION'),
 				'os_version' => $pcp_version_command,
 				'network_ip' => "ifconfig | awk '/^[a-z]/ { iface=$1 } /inet / && $2 != \"addr:127.0.0.1\" { print iface, $2 }' | head -1 | awk -v ORS=\"\" -F'[: ]' '{print $3}'",
-				'cpu_nb' => "grep 'processor' /proc/cpuinfo 2>/dev/null | wc -l",
+				'cpu_nb' => $cpu_nb_cpuinfo_command,
 				'cpu_freq' => $cpu_freq_arm_array,
 				'cpu_temp' => $cpu_temp_zone0_array,
 				'hdd' => sprintf($hdd_command_alt, '/mnt/mmcblk')
 			],
 			'FreeBSD' => [ // distri_name
-				// pour récupérer la carte réseau et l’adresse IP : ifconfig | awk '/^[a-z]/ { iface=$1 } /inet / && $2 != "127.0.0.1" { print iface, $2 }' | awk -v ORS="" -F': ' '{print $1, $2}'
-				// récupérer le nom de la carte réseau : "ifconfig -u -l ether | awk -v ORS=\"\" '{ print $1 }'"
-				// Stats réseaux avec nom de la carte réseau, adresse IP, et TX, RX : "netstat -b -i -n -f inet | grep '" . $cartereseau . "' | head -1 | awk -v ORS=\"\" '{ print $1,$8,$11 }'"
-				// Adresse IP : "ifconfig -u le0 | awk -v ORS=\"\" '/inet / { print $2 }'"
 				'ARMv' => ['cmd', "sysctl hw.machine | awk '{ print $2}'"],
 				'distri_bits' => ['cmd', $distri_bits_command],
-				'distri_name' => ['cmd', "uname -a 2>/dev/null | awk '{ print $1,$3 }'"],
+				'distri_name' => ['cmd', "uname -a | awk '{ print $1,$3 }'"],
 				'os_version' => sprintf($release_command, '^VERSION_ID'),
 				'uptime' => "sysctl -n kern.boottime | awk -v ORS=\"\" -F'[{}=,]' '{gsub(/ /, \"\", $3); gsub(/ /, \"\", $5); print $3 \".\" $5}'",
 				'load_avg' => "sysctl -n vm.loadavg | awk '{ print $2, $3, $4 }'",
-				'memory' => "total=\$(sysctl -n hw.physmem); pagesize=\$(sysctl -n hw.pagesize); free=\$((\$(sysctl -n vm.stats.vm.v_free_count) * \$pagesize)); inactive=\$(($(sysctl -n vm.stats.vm.v_inactive_count) * \$pagesize)); cache=\$((\$(sysctl -n vm.stats.vm.v_cache_count) * \$pagesize)); wired=\$((\$(sysctl -n vm.stats.vm.v_wire_count) * \$pagesize)); used=\$((\$total - (\$free + \$inactive + \$cache))); available=\$((\$free + \$inactive + \$cache)); echo \"\$total \$used \$free \$cache \$available\"",
+				// Pas de /proc/meminfo : « total utilisée libre cache disponible » en octets, calculés à partir de sysctl
+				'memory' => "total=\$(sysctl -n hw.physmem); pagesize=\$(sysctl -n hw.pagesize); free=\$((\$(sysctl -n vm.stats.vm.v_free_count) * \$pagesize)); inactive=\$(($(sysctl -n vm.stats.vm.v_inactive_count) * \$pagesize)); cache=\$((\$(sysctl -n vm.stats.vm.v_cache_count) * \$pagesize)); used=\$((\$total - (\$free + \$inactive + \$cache))); available=\$((\$free + \$inactive + \$cache)); echo \"\$total \$used \$free \$cache \$available\"",
 				'swap' => "swapinfo | awk 'NR>1 {print $2, $3, $4}'",
 				'network' => sprintf($network_freebsd_command, $cartereseau), // on récupère le nom de la carte en plus pour l'afficher dans les infos
 				'network_ip' => sprintf($network_ip_freebsd_command, $cartereseau),
 				'cpu_nb' => "sysctl hw.ncpu | awk '{ print $2}'",
 				'cpu_freq' => [
-					1 => ['cmd', "sysctl -n 'dev.cpu.0.freq' 2>/dev/null"],
+					1 => ['cmd', "sysctl -n 'dev.cpu.0.freq'"],
 				],
 				'cpu_temp' => [
-					1 => ['cmd', "sysctl -n 'dev.cpu.0.temperature' 2>/dev/null"],
+					1 => ['cmd', "sysctl -n 'dev.cpu.0.temperature'"],
 				],
 				'hdd' => sprintf($hdd_command, '/$')
 			],
 			'medion' => [ // uname
 				'ARMv' => ['value', "arm"],
 				'distri_bits' => ['cmd', $distri_bits_command],
-				'distri_name' => ['cmd', "cat /etc/*-release 2>/dev/null | awk '/^DistName/ { print $2 }'"], // TODO A revoir avec la syntaxe des autres distri_name
-				'os_version' => "cat /etc/*-release 2>/dev/null | awk '/^VersionName/ { print $2 }'", // TODO A revoir avec la syntaxe des autres os_version
-				'cpu_nb' => "cat /proc/cpuinfo 2>/dev/null | awk -F':' '/^Processor/ { print $2}'",
+				'distri_name' => ['cmd', "cat /etc/*-release | awk '/^DistName/ { print $2 }'"], // TODO A revoir avec la syntaxe des autres distri_name
+				'os_version' => "cat /etc/*-release | awk '/^VersionName/ { print $2 }'", // TODO A revoir avec la syntaxe des autres os_version
+				'cpu_nb' => "cat /proc/cpuinfo | awk -F':' '/^Processor/ { print $2}'",
 				'cpu_freq' => [
-					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null"],
-					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"]
+					1 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"],
+					2 => ['cmd', "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"]
 				],
 				'cpu_temp' => [
 					1 => ['cmd', "sysctl -a | egrep -E 'cpu.0.temp' | awk '{ print $2 }'"],
@@ -3042,17 +1815,14 @@ class Monitoring extends eqLogic {
 				'ARMv' => ['value', "syno"],
 				'distri_bits' => ['value', ""],
 				'distri_name' => ['value', ""],
-				'os_version' => "awk -F'=' '/productversion/ { print $2 }' /etc.defaults/VERSION 2>/dev/null | awk -v ORS=\"\" '{ gsub(/\"/, \"\"); print }'", 
-				'syno_model' =>  "get_key_value /etc/synoinfo.conf upnpmodelname 2>/dev/null",
-				'syno_model_alt' => "cat /proc/sys/kernel/syno_hw_version 2>/dev/null",
-				
-				// on pourrait aussi utiliser la fonction php parse_ini_string pour parser le fichier de conf en récupérant simplement le fichier et en enlevant les " :
-				// 'syno_version' => "cat /etc.defaults/VERSION 2>/dev/null | awk '{ gsub(/\"/, \"\"); print }'",
-				
-				'syno_version' => "cat /etc.defaults/VERSION 2>/dev/null | awk '{ gsub(/\"/, \"\"); print }' | awk NF=NF RS='\r\n' OFS='&'", // Récupération de tout le fichier de version pour le parser et récupérer le nom des champs
-				'cpu_nb' => "cat /proc/sys/kernel/syno_CPU_info_core 2>/dev/null",
+				'os_version' => "awk -F'=' '/productversion/ { gsub(/\"/, \"\", $2); print $2; exit }' /etc.defaults/VERSION",
+				'syno_model' =>  "get_key_value /etc/synoinfo.conf upnpmodelname",
+				'syno_model_alt' => "cat /proc/sys/kernel/syno_hw_version",
+				// Tout le fichier de version, sans guillemets, « clé=valeur » séparés par « & », lu par getSynoVersion()
+				'syno_version' => "awk -v ORS='&' -v OFS='&' '{ gsub(/\"/, \"\"); \$1 = \$1; print }' /etc.defaults/VERSION",
+				'cpu_nb' => "cat /proc/sys/kernel/syno_CPU_info_core",
 				'cpu_freq' => [
-					1 => ['cmd', "cat /proc/sys/kernel/syno_CPU_info_clock 2>/dev/null"]
+					1 => ['cmd', "cat /proc/sys/kernel/syno_CPU_info_clock"]
 				],
 				'cpu_temp' => [
 					1 => ['cmd', "timeout 3 cat $(find /sys/devices/* -name temp*_input | head -1)"]
@@ -3065,56 +1835,45 @@ class Monitoring extends eqLogic {
 				'syno_hddesata' => sprintf($hdd_command, 'sdf1\|volumeSATA') // DSM 5.x / 6.x / 7.x
 			],
 			'asuswrt' => [
-				# devices : cat /var/lib/misc/dnsmasq.leases
-				# wifi au format JSON : cat /tmp/clientlist.json
-				# nvram get custom_clientlist
-				# nvram get wan_ifnames
-				# nvram get wan0_ifname
-				# nvram get wan0_realip_ip
-				
 				'ARMv' => ['value', "asuswrt"],
 				'distri_bits' => ['cmd', $distri_bits_command_alt],
 				'distri_name' => ['value', ""],
-				'os_version' => "nvram get firmver 2>/dev/null",
-				'os_build' => "nvram get buildno 2>/dev/null",
-				'asuswrt_model' => "nvram get productid 2>/dev/null",
-				# 'lan_ifname' => "nvram get lan_ifname 2>/dev/null",
-				# 'wan0_ifname' => "nvram get wan0_ifname 2>/dev/null",
-				'wan0_ip' => "nvram get wan0_realip_ip 2>/dev/null",
-				'cpu_nb' => "grep '^processor' /proc/cpuinfo 2>/dev/null | wc -l",
+				'os_version' => "nvram get firmver",
+				'os_build' => "nvram get buildno",
+				'asuswrt_model' => "nvram get productid",
+				'wan0_ip' => "nvram get wan0_realip_ip",
+				'cpu_nb' => $cpu_nb_cpuinfo_command,
 				'cpu_freq' => [
-					1 => ['cmd', "awk -v ORS=\"\" '/cpu MHz/{ if ($4 > max) max = $4; found=1 } END { if (found) print max }' /proc/cpuinfo 2>/dev/null"]
+					1 => ['cmd', "awk -v ORS=\"\" '/cpu MHz/{ if ($4 > max) max = $4; found=1 } END { if (found) print max }' /proc/cpuinfo"]
 				],
 				'cpu_temp' => [
-					1 => ['cmd', "cat /proc/dmu/temperature 2>/dev/null | grep -oE '[0-9]+'"],
-					2 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"],
-					3 => ['cmd', "cat /sys/class/thermal/cooling_device0/cur_state 2>/dev/null"]
+					1 => ['cmd', "cat /proc/dmu/temperature | grep -oE '[0-9]+'"],
+					2 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp"]
 				],
 				'hdd' => sprintf($hdd_command_alt, '/jffs$'),
-				'clients' => "cat /tmp/clientlist.json 2>/dev/null",
-				'fw_check' => "nvram get firmware_check 2>/dev/null",
-				'wifi2g_temp' => "wl -i eth1 phy_tempsense 2>/dev/null | grep -E '[0-9]+\.?[0-9]*' | awk '{ print $1 * .5 + 20 }'",
-				'wifi5g_temp' => "wl -i eth2 phy_tempsense 2>/dev/null | grep -E '[0-9]+\.?[0-9]*' | awk '{ print $1 * .5 + 20 }'",
+				'clients' => "cat /tmp/clientlist.json",
+				'fw_check' => "nvram get firmware_check",
+				'wifi2g_temp' => "wl -i eth1 phy_tempsense | grep -E '[0-9]+\.?[0-9]*' | awk '{ print $1 * .5 + 20 }'",
+				'wifi5g_temp' => "wl -i eth2 phy_tempsense | grep -E '[0-9]+\.?[0-9]*' | awk '{ print $1 * .5 + 20 }'",
 			],
 			'qnap' => [
 				'ARMv' => ['value', "qnap"],
-				'uname' => ['cmd', "uname -a 2>/dev/null"],
-				# 'os_version' => "awk -v ORS=\"\" -F'=' '/^VERSION_ID/ { gsub(/\"/, \"\", $2); print $2 }' /etc/*-release 2>/dev/null",
-				'os_version' => "getcfg system version 2>/dev/null",
-				'os_build' => "getcfg system 'build number' 2>/dev/null",
-				'os_name' => "getcfg system 'os' 2>/dev/null",
+				'uname' => ['cmd', "uname -a"],
+				'os_version' => "getcfg system version",
+				'os_build' => "getcfg system 'build number'",
+				'os_name' => "getcfg system 'os'",
 				'distri_bits' => ['value', ""],
 				'distri_name' => ['value', ""],
-				'qnap_model' =>  "getsysinfo model 2>/dev/null",
-				'cpu_nb' => "grep processor /proc/cpuinfo 2>/dev/null | wc -l",
+				'qnap_model' =>  "getsysinfo model",
+				'cpu_nb' => $cpu_nb_cpuinfo_command,
 				'cpu_freq' => [
-					1 => ['cmd', "awk -v ORS=\"\" '/cpu MHz/{ if ($4 > max) max = $4; found=1 } END { if (found) print max }' /proc/cpuinfo 2>/dev/null"]
+					1 => ['cmd', "awk -v ORS=\"\" '/cpu MHz/{ if ($4 > max) max = $4; found=1 } END { if (found) print max }' /proc/cpuinfo"]
 				],
 				'cpu_temp' => [
-					1 => ['cmd', "cat /sys/class/hwmon/hwmon0/temp1_input 2>/dev/null"],
-					2 => ['cmd', "cat /sys/class/hwmon/hwmon0/temp2_input 2>/dev/null"],
-					3 => ['cmd', "cat /sys/class/hwmon/hwmon1/temp1_input 2>/dev/null"],
-					4 => ['cmd', "cat /sys/class/hwmon/hwmon1/temp2_input 2>/dev/null"],
+					1 => ['cmd', "cat /sys/class/hwmon/hwmon0/temp1_input"],
+					2 => ['cmd', "cat /sys/class/hwmon/hwmon0/temp2_input"],
+					3 => ['cmd', "cat /sys/class/hwmon/hwmon1/temp1_input"],
+					4 => ['cmd', "cat /sys/class/hwmon/hwmon1/temp2_input"],
 				],
 				'hdd' => sprintf($hdd_command_qnap, '/share/CACHEDEV[1-9]_DATA$'),
 			],
@@ -3157,12 +1916,12 @@ class Monitoring extends eqLogic {
 					if ($foundSubKey !== null) {
 						$result = array_merge($result, $cmdLocalSpecific[$foundSubKey]);
 					} else {
-						throw new Exception(__('Aucune commande locale disponible pour cette architecture', __FILE__) . ' (SubKey) :: ' . $subKey);
+						throw new Exception('No local command for this architecture (SubKey) :: ' . $subKey);
 					}
 				}
 				return $result;
 			} else {
-				throw new Exception(__('Aucune commande locale disponible pour cette architecture', __FILE__) . ' (Key) :: ' . $key);
+				throw new Exception('No local command for this architecture (Key) :: ' . $key);
 			}
 		} else {
 			// Distant
@@ -3186,30 +1945,30 @@ class Monitoring extends eqLogic {
 					if ($foundSubKey !== null) {
 						$result = array_merge($result, $cmdRemoteSpecific[$foundSubKey]);
 					} else {
-						throw new Exception(__('Aucune commande distante disponible pour cette architecture', __FILE__) . ' (SubKey) :: ' . $subKey);
+						throw new Exception('No remote command for this architecture (SubKey) :: ' . $subKey);
 					}
 				}
 				return $result;
 			} else {
-				throw new Exception(__('Aucune commande distante disponible pour cette architecture', __FILE__) . ' (Key) :: ' . $key);
+				throw new Exception('No remote command for this architecture (Key) :: ' . $key);
 			}
 		}	
 	}
 
-	public function getNetworkCard(string $_networkCard = '', string $_localorremote = 'local', string $_hostId = '', string $_archKey = '') {
+	public function getNetworkCard(string $_networkCard = '', string $_localorremote = 'local', string $_hostId = '', string $_archKey = ''): string {
 		$networkCard = '';
 		if ($_networkCard == 'netautre') {
 			$networkCard = trim($this->getConfiguration('cartereseauautre'));
 		} elseif ($_networkCard == 'netauto') {
 			$networkCard_cmd = '';
 			if ($_archKey == 'FreeBSD') {
-				$networkCard_cmd = "ifconfig -u -l ether 2>/dev/null | awk -v ORS=\"\" '{ print $1 }'";
+				$networkCard_cmd = "ifconfig -u -l ether | awk -v ORS=\"\" '{ print $1 }'";
 			} elseif ($_archKey == 'piCorePlayer') {
 				$networkCard_cmd = "ifconfig | awk '/^[a-z]/ { iface=$1 } /inet / && $2 != \"addr:127.0.0.1\" { print iface, $2 }' | head -1 | awk -v ORS=\"\" -F'[: ]' '{ print $1 }'";
 			} elseif ($_archKey == 'asuswrt') {
-				$networkCard_cmd = "nvram get lan_ifname 2>/dev/null";
+				$networkCard_cmd = "nvram get lan_ifname";
 			} else {
-				$networkCard_cmd = "LC_ALL=C ip -o -f inet a 2>/dev/null | grep -Ev 'docker|127.0.0.1|127.0.1.1' | head -1 | awk '{ print $2 }' | awk -F'@' -v ORS=\"\" '{ print $1 }'";	
+				$networkCard_cmd = "LC_ALL=C ip -o -f inet a | grep -Ev 'docker|127.0.0.1|127.0.1.1' | head -1 | awk '{ print $2 }' | awk -F'@' -v ORS=\"\" '{ print $1 }'";
 			}
 			$networkCard = $_localorremote == 'local' ? $this->execSRV($networkCard_cmd, 'NetworkCard') : $this->execSSH($_hostId, $networkCard_cmd, 'NetworkCard');
 		} else {
@@ -3220,73 +1979,131 @@ class Monitoring extends eqLogic {
 		return $networkCard;
 	}
 
-	public function connectSSH() {
+	/**
+	 * @return array{string, mixed} état de la connexion (OK, KO) et ID de l'hôte SSH de l'équipement
+	 */
+	public function connectSSH(): array {
 		$hostId = $this->getConfiguration('SSHHostId');
 		$cnx_ssh = '';
 	
-		if (class_exists('sshmanager')) {
+		$missing = self::sshManagerMissing();
+		if ($missing === null) {
 			try {
-				$cnx_ssh = sshmanager::checkSSHConnection($hostId) ? 'OK' : 'KO';
-				log::add('Monitoring', ($cnx_ssh == 'KO' ? 'error': 'debug'), '['. $this->getName() .'][SSH-CNX] Connection :: ' . $cnx_ssh);
+				// Échec : exception, déjà journalisée par SSH Manager.
+				sshmanager::checkConnection((int) $hostId);
+				$cnx_ssh = 'OK';
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] Connection :: ' . $cnx_ssh);
 			} catch (Exception $e) {
-				log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection Exception :: '. $e->getMessage());
+				log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection Exception :: '. self::maskSecrets($e->getMessage()));
 				$cnx_ssh = 'KO';
 			}
 			return [$cnx_ssh, $hostId];
 		} else {
-			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-CNX] Connection :: Class SSHManager not found');
+			// SSH Manager absent, désactivé ou trop ancien : à installer par la configuration du plugin (pas une panne)
+			log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Connection :: ' . $missing);
 			return ['KO', $hostId];
 		}
 	}
 
-	public function execSRV(string $cmd_srv = '', string $cmdName_srv = '', bool $timeout_srv = true, float $cmd_delay = 0.0) {
-		$conf_timeoutSrv = $this->getConfiguration('timeoutsrv', 30);
-		$cmdResult_srv = '';
-		
-		$_cmd = trim($cmd_srv);
-
+	/**
+	 * Ferme la connexion SSH ouverte par connectSSH() ; un échec de la fermeture est journalisé, sans interrompre.
+	 */
+	private function closeSSH(int|string $hostId): void {
 		try {
-			
-			if ($timeout_srv && $conf_timeoutSrv > 0 && !preg_match('/^[^|]*(;|^\b(timeout)\b)/', $_cmd)) {
-				if (preg_match('/LC_ALL=C/', $_cmd)) {
-					$_cmd = preg_replace('/LC_ALL=C/', 'LC_ALL=C timeout ' . $conf_timeoutSrv, $_cmd, 1);
-				}
-				else {
-					$_cmd = 'timeout ' . $conf_timeoutSrv . ' ' . $_cmd;
-				}
-			}
-	
-			$cmdResult_srv = exec($_cmd, $output_srv, $returnCode_srv);
-			if ($returnCode_srv !== 0) {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . str_replace("\r\n", "\\r\\n", $_cmd));
-				log::add('Monitoring', 'error', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' ReturnCode :: ' . $returnCode_srv);
-				$cmdResult_srv = '';
-			}
-			if (!empty($cmdResult_srv)) {
-			$cmdResult_srv = trim($cmdResult_srv);
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . str_replace("\r\n", "\\r\\n", $_cmd));
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Result :: ' . $cmdResult_srv);
+			sshmanager::closeConnection((int) $hostId);
+			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] SSH connection closed');
+		} catch (\Throwable $e) {
+			log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Error while closing :: ' . self::maskSecrets($e->getMessage()));
 		}
-
-		// Temporisation entre les commandes pour éviter la surcharge CPU
-		if ($cmd_delay > 0.0) {
-			usleep((int) ($cmd_delay * 1000000)); // Conversion en microsecondes
-		}
-		
-	} catch (Exception $e) {
-		$cmdResult_srv = '';
-		log::add('Monitoring', 'debug', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' :: ' . str_replace("\r\n", "\\r\\n", $_cmd));
-		log::add('Monitoring', 'error', '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv . ' Exception :: ' . $e->getMessage());		}
-		return $cmdResult_srv;
 	}
 
-	public function execSSH(?string $hostId, string $cmd_ssh = '', string $cmdName_ssh = '', float $cmd_delay = 0.0) {
+	/**
+	 * Délai des commandes locales en secondes (0 : sans délai). Une valeur invalide enregistrée est ignorée : 30 s par
+	 * défaut, signalé une fois par équipement.
+	 */
+	private function localTimeout(): int {
+		$timeout = $this->getConfiguration('timeoutsrv', 30);
+		$error = self::invalidTimeout($timeout);
+		if ($error === null) {
+			return (int) $timeout;
+		}
+		if (!isset(self::$_invalidTimeoutLogged[$this->getId()])) {
+			self::$_invalidTimeoutLogged[$this->getId()] = true;
+			log::add('Monitoring', 'warning', '[' . $this->getName() . '][LOCAL-EXEC] ' . $error . ' - using 30 s');
+		}
+		return 30;
+	}
+
+	/**
+	 * Commande locale, avec le même résultat qu'une commande distante (execSSH) : sortie standard complète, sans espaces
+	 * au début ni à la fin ; un code de retour non nul ne vide pas la sortie (noté en debug, comme la sortie d'erreur).
+	 * Délai (Timeout SRV) sur toute la commande, quelle que soit sa forme (cd …&&, if, ;) : « timeout sh -c » arrête
+	 * tout son groupe de processus ; délai dépassé : valeur vide et avertissement.
+	 */
+	public function execSRV(string $cmd_srv = '', string $cmdName_srv = '', bool $timeout_srv = true, float $cmd_delay = 0.0): string {
+		$cmd = trim($cmd_srv);
+		$timeout = $timeout_srv ? $this->localTimeout() : 0;
+		$shellCmd = $timeout > 0 ? 'timeout -k 5 ' . $timeout . ' sh -c ' . escapeshellarg($cmd) : $cmd;
+		$prefix = '['. $this->getName() .'][LOCAL-EXEC] ' . $cmdName_srv;
+		$result = '';
+		try {
+			$errorFile = tmpfile();
+			$process = proc_open($shellCmd, [1 => ['pipe', 'w'], 2 => $errorFile], $pipes);
+			if (!is_resource($process)) {
+				throw new Exception('proc_open failed');
+			}
+			$output = (string) stream_get_contents($pipes[1]);
+			fclose($pipes[1]);
+			$returnCode = proc_close($process);
+			rewind($errorFile);
+			$errorOutput = trim((string) stream_get_contents($errorFile));
+			fclose($errorFile);
+
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd)));
+			if ($timeout > 0 && ($returnCode === 124 || $returnCode === 137)) {
+				log::add('Monitoring', 'warning', $prefix . ' :: timeout of ' . $timeout . ' s exceeded, command stopped');
+			} else {
+				$result = trim($output);
+				if ($returnCode !== 0) {
+					log::add('Monitoring', 'debug', $prefix . ' :: exit code ' . $returnCode);
+				}
+				if ($result !== '') {
+					log::add('Monitoring', 'debug', $prefix . ' Result :: ' . self::maskSecrets($result));
+				}
+			}
+			if ($errorOutput !== '') {
+				log::add('Monitoring', 'debug', $prefix . ' Stderr :: ' . self::maskSecrets(str_replace(["\r\n", "\n"], '\\n', $errorOutput)));
+			}
+
+			// Temporisation entre les commandes pour éviter la surcharge CPU
+			if ($cmd_delay > 0.0) {
+				usleep((int) ($cmd_delay * 1000000));
+			}
+		} catch (\Throwable $e) {
+			$result = '';
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd)));
+			log::add('Monitoring', 'error', $prefix . ' Exception :: ' . self::maskSecrets($e->getMessage()));
+		}
+		return $result;
+	}
+
+	public function execSSH(?string $hostId, string $cmd_ssh = '', string $cmdName_ssh = '', float $cmd_delay = 0.0, bool $placeholders = false): string {
 		$cmdResult_ssh = '';
 		try {
-			$cmdResult_ssh = sshmanager::executeCmds($hostId, $cmd_ssh, $cmdName_ssh);
-			if (!empty($cmdResult_ssh)) {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", $cmd_ssh));
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Result :: ' . $cmdResult_ssh);
+			// Une commande par appel, son nom comme clé (repris dans le log de SSH Manager). Résultat : la sortie
+			// standard de la commande terminée ; vide après un délai dépassé, une connexion perdue ou une commande vide.
+			// Le code de retour n'est pas pris en compte. $placeholders : mots-clés de l'hôte (#password#, #username#,
+			// #host#, #port#), réservés aux commandes saisies par l'utilisateur.
+			$result = sshmanager::executeCmds((int) $hostId, [$cmdName_ssh => $cmd_ssh], null, $placeholders)[$cmdName_ssh];
+			if ($result->status === sshmanager_commandStatus::Completed) {
+				$cmdResult_ssh = trim($result->output);
+			}
+			if ($result->errorOutput !== '') {
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Stderr :: ' . self::maskSecrets(str_replace(["\r\n", "\n"], '\\n', trim($result->errorOutput))));
+			}
+			if ($cmdResult_ssh !== '') {
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd_ssh)));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Result :: ' . self::maskSecrets($cmdResult_ssh));
 			}
 
 			// Temporisation entre les commandes pour éviter la surcharge CPU
@@ -3294,16 +2111,10 @@ class Monitoring extends eqLogic {
 				usleep((int) ($cmd_delay * 1000000)); // Conversion en microsecondes
 			}
 
-		} catch (SSHException $ex) {
-			$cmdResult_ssh = '';
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", $cmd_ssh));
-			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' SSHException :: ' . $ex->getMessage());
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' SSHException LastError :: ' . $ex->getLastError());
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' SSHException Logs ::' . "\r\n" . $ex->getLog());
 		} catch (Exception $e) {
 			$cmdResult_ssh = '';
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", $cmd_ssh));
-			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Cmd Exception :: ' . $e->getMessage());
+			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd_ssh)));
+			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Cmd Exception :: ' . self::maskSecrets($e->getMessage()));
 		}
 		return $cmdResult_ssh;
 	}
@@ -3314,38 +2125,47 @@ class Monitoring extends eqLogic {
 		return $wifi_temp;
 	}
 
-	public function formatAsusWRTClients(string $_clients, string $_equipement): array {
-		[$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired] = ['', 0, 0, 0, 0];
-		if (empty($_clients)) {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Erreur :: Liste Vide ');
-			return [$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired];
+	/**
+	 * Clients connectés, comptés dans la liste JSON du routeur ; une liste valide sans client donne 0.
+	 *
+	 * @return array{string, int, int, int, int}|null texte, nombre total, WiFi 2,4 GHz, WiFi 5 GHz, filaires ; null si la réponse est vide ou illisible (valeur non relevée)
+	 */
+	public function formatAsusWRTClients(string $_clients, string $_equipement): ?array {
+		if (trim($_clients) === '') {
+			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Error :: empty answer');
+			return null;
 		}
 
 		$clients_data = json_decode($_clients, true);
-		if (json_last_error() === JSON_ERROR_NONE) {
-			// On compte le nombre de clients 2.4GHz, 5GHz et filaire
-			foreach ($clients_data as $client) {
-				if (isset($client['2G']) && is_array($client['2G'])) {
-					$clients_wifi_2G += count($client['2G']);
-				}
-				if (isset($client['5G']) && is_array($client['5G'])) {
-					$clients_wifi_5G += count($client['5G']);
-				}
-				if (isset($client['wired_mac']) && is_array($client['wired_mac'])) {
-					$clients_wired += count($client['wired_mac']);
-				}
-			}
-			$clients_nb = $clients_wifi_2G + $clients_wifi_5G + $clients_wired;
-			$clients_str = 'Total : ' . $clients_nb . ' - WiFi 2.4Ghz : ' . $clients_wifi_2G . ' - WiFi 5GHz : ' . $clients_wifi_5G . ' - RJ45 : ' . $clients_wired;
-
-		} else {
-			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Erreur de décodage JSON :: ' . json_last_error_msg());
+		if (!is_array($clients_data)) {
+			$reason = json_last_error() === JSON_ERROR_NONE ? 'not a list' : json_last_error_msg();
+			log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Unreadable client list :: ' . $reason);
+			return null;
 		}
 
-		log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Nombre de clients connectés :: ' . $clients_nb . ' (' . $clients_wifi_2G . ' WiFi 2.4GHz | ' . $clients_wifi_5G . ' WiFi 5GHz | ' . $clients_wired . ' RJ45)');
+		// On compte le nombre de clients 2.4GHz, 5GHz et filaire
+		$clients_wifi_2G = $clients_wifi_5G = $clients_wired = 0;
+		foreach ($clients_data as $client) {
+			if (isset($client['2G']) && is_array($client['2G'])) {
+				$clients_wifi_2G += count($client['2G']);
+			}
+			if (isset($client['5G']) && is_array($client['5G'])) {
+				$clients_wifi_5G += count($client['5G']);
+			}
+			if (isset($client['wired_mac']) && is_array($client['wired_mac'])) {
+				$clients_wired += count($client['wired_mac']);
+			}
+		}
+		$clients_nb = $clients_wifi_2G + $clients_wifi_5G + $clients_wired;
+		$clients_str = 'Total : ' . $clients_nb . ' - WiFi 2.4Ghz : ' . $clients_wifi_2G . ' - WiFi 5GHz : ' . $clients_wifi_5G . ' - RJ45 : ' . $clients_wired;
+
+		log::add('Monitoring', 'debug', '['. $_equipement .'][CLIENTS] Connected clients :: ' . $clients_nb . ' (' . $clients_wifi_2G . ' WiFi 2.4GHz | ' . $clients_wifi_5G . ' WiFi 5GHz | ' . $clients_wired . ' RJ45)');
 		return [$clients_str, $clients_nb, $clients_wifi_2G, $clients_wifi_5G, $clients_wired];
 	}
 
+	/**
+	 * @return array{string, float, float} texte, fréquence en MHz, température
+	 */
 	public function formatCPU(string $_cpu_nb, string $_cpu_freq, string $_cpu_temp, string $_OS, string $_equipement): array {
 		$unitCPUFreq = [
 			'syno' => 'MHz',
@@ -3373,32 +2193,28 @@ class Monitoring extends eqLogic {
 		$cpu_temp = $this->formatTemp($_cpu_temp);
 
 		// CPU
-		$cpu = (floatval($cpu_freq) == 0) ? $_cpu_nb . ' Socket(s)' : $_cpu_nb . ' - ' . $cpu_freq_txt;
+		$cpu = ((float) $cpu_freq == 0) ? $_cpu_nb . ' Socket(s)' : $_cpu_nb . ' - ' . $cpu_freq_txt;
 
 		// CPU, CPUFreq, CPU Temp
 		return [$cpu, $cpu_freq, $cpu_temp];
 
 	}
 
-	public function formatNetwork(string $_network_txrx, string $_network_ip, string $_equipement): array {
-		// Network TX, Network RX, Network Name, Network Ip, Text
-		$network_ip = isset($_network_ip) && !empty($_network_ip) ? $_network_ip : 'N/A';
-
-		// Init result
-		$result = [0.00, 0.00, '', $network_ip, '', ''];
-
-		if (empty($_network_txrx)) {
-			return $result;
+	/**
+	 * Trafic relevé : « carte RX TX » en octets ; adresse IP à part (« N/A » si la carte n'en a pas).
+	 *
+	 * @return array{float, float, string, string, string, string}|null TX et RX en Mo, carte, IP, texte des volumes, texte de la carte ; null si la réponse est illisible (valeur non relevée)
+	 */
+	public function formatNetwork(string $_network_txrx, string $_network_ip, string $_equipement): ?array {
+		$network_data = explode(' ', trim($_network_txrx));
+		if (count($network_data) != 3 || !self::allDigits([$network_data[1], $network_data[2]])) {
+			return self::unreadable($_equipement, 'Network', $_network_txrx);
 		}
-
-		$network_data = explode(' ', $_network_txrx);
-		if (count($network_data) != 3) {
-			return $result;
-		}
+		$network_ip = !empty($_network_ip) ? $_network_ip : 'N/A';
 
 		// TX, RX, Name, Network Text, NetworkInfos Text
-		$network_tx = intval($network_data[2]);
-		$network_rx = intval($network_data[1]);
+		$network_tx = (int) $network_data[2];
+		$network_rx = (int) $network_data[1];
 		$network_name = $network_data[0];
 
 		$network = __('TX', __FILE__) . ' : ' . $this->formatSize($network_tx) . ' - ' . __('RX', __FILE__) . ' : ' . $this->formatSize($network_rx);
@@ -3408,29 +2224,40 @@ class Monitoring extends eqLogic {
 		$network_tx = $network_tx != 0 ? round($network_tx / 1024 / 1024, 2) : 0.00;
 		$network_rx = $network_rx != 0 ? round($network_rx / 1024 / 1024, 2) : 0.00;
 
-		log::add('Monitoring', 'debug', '['. $_equipement .'][RESEAU] Carte Réseau / IP (TX - RX) :: ' . $network_name . ' / IP : ' . $network_ip . ' (' . $network .')');
+		log::add('Monitoring', 'debug', '['. $_equipement .'][NETWORK] Interface / IP (TX - RX) :: ' . $network_name . ' / IP: ' . $network_ip . ' (' . $network .')');
 		
-		$result = [$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos];
-		return $result;
+		return [$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos];
 	}
 
-	public function formatSwap(string $_swap, string $_equipement): array {
-		// Total, Used, Free, Used %, Free %, Text
-		$result = [0.00, 0.00, 0.00, 0.0, 0.0, ''];
-
-		if (empty($_swap)) {
-			return $result;
+	/**
+	 * Swap relevé, en Ko. Linux : champs de /proc/meminfo, « Nom: valeur » sur une ligne (voir getCommands) ; utilisé =
+	 * total − libre. FreeBSD : « total utilisé libre » (swapinfo).
+	 *
+	 * @return array{float, float, float, float, float, string}|null total, utilisé et libre en Mo, utilisé et libre en %, texte ; null si la réponse est illisible (valeur non relevée)
+	 */
+	public function formatSwap(string $_swap, string $_equipement, string $_archKey = ''): ?array {
+		if (stripos($_archKey, 'FreeBSD') !== false) {
+			$swap_data = explode(' ', trim($_swap));
+			if (count($swap_data) != 3 || !self::allDigits($swap_data)) {
+				return self::unreadable($_equipement, 'Swap', $_swap);
+			}
+			$swap_total = (int) $swap_data[0];
+			$swap_used = (int) $swap_data[1];
+			$swap_free = (int) $swap_data[2];
+		} else {
+			// « Nom: valeur », dans n'importe quel ordre
+			preg_match_all('/([A-Za-z]+):\s*(\d+)/', $_swap, $matches, PREG_SET_ORDER);
+			$fields = [];
+			foreach ($matches as [, $name, $value]) {
+				$fields[$name] = (int) $value;
+			}
+			if (!isset($fields['SwapTotal'], $fields['SwapFree'])) {
+				return self::unreadable($_equipement, 'Swap', $_swap);
+			}
+			$swap_total = $fields['SwapTotal'];
+			$swap_free = $fields['SwapFree'];
+			$swap_used = $swap_total - $swap_free;
 		}
-
-		$swap_data = explode(' ', $_swap);
-		if (count($swap_data) != 3) {
-			return $result;
-		}
-
-		// Total, Used, Free, Used %, Free %, Text
-		$swap_total = intval($swap_data[0]);
-		$swap_used = intval($swap_data[1]);
-		$swap_free = intval($swap_data[2]);
 
 		if ($swap_total != 0) {
 			$swap_used_percent = round($swap_used / $swap_total * 100, 1);
@@ -3449,138 +2276,114 @@ class Monitoring extends eqLogic {
 		$swap_used = $swap_used != 0 ? round($swap_used / 1024, 2) : 0.00;
 		$swap_free = $swap_free != 0 ? round($swap_free / 1024, 2) : 0.00;
 
-		$result = [$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap];
-		return $result;
+		return [$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap];
 	}
 
-	public function formatMemory(string $_memory, string $_archKey, string $_equipement): array {
-		$result = [0, 0, 0, 0, 0, 0.0, 0.0, 0.0, ''];
-
-		if (empty($_memory)) {
-			return $result;
+	/**
+	 * Mémoire relevée. Linux : champs de /proc/meminfo en Ko, « Nom: valeur » sur une ligne (voir getCommands). FreeBSD : « total utilisée libre cache disponible » en octets, calculés par sa commande (sysctl).
+	 * Utilisée = total − disponible : la mémoire qu'un programme ne peut pas obtenir, comme le « used » de free récent ;
+	 * le cache que le système peut libérer n'en fait pas partie.
+	 *
+	 * @return array{float|int, float|int, float|int, float|int, float|int, float, float, float, string, float|int|null}|null total, utilisée, libre, cache, disponible en Mo, utilisée, libre et disponible en %, texte, partagée en Mo (null si non relevée) ; null si la réponse est illisible (valeur non relevée)
+	 */
+	public function formatMemory(string $_memory, string $_archKey, string $_equipement): ?array {
+		if (stripos($_archKey, 'FreeBSD') !== false) {
+			$memory_data = explode(' ', trim($_memory));
+			if (count($memory_data) != 5 || !self::allDigits($memory_data)) {
+				return self::unreadable($_equipement, 'Memory', $_memory);
+			}
+			$memory_total = (int) ((int) $memory_data[0] / 1024);
+			$memory_used = (int) ((int) $memory_data[1] / 1024);
+			$memory_free = (int) ((int) $memory_data[2] / 1024);
+			$memory_buffcache = (int) ((int) $memory_data[3] / 1024);
+			$memory_available = (int) ((int) $memory_data[4] / 1024);
+			$memory_shared = null;
+		} else {
+			// « Nom: valeur », dans n'importe quel ordre
+			preg_match_all('/([A-Za-z]+):\s*(\d+)/', $_memory, $matches, PREG_SET_ORDER);
+			$fields = [];
+			foreach ($matches as [, $name, $value]) {
+				$fields[$name] = (int) $value;
+			}
+			if (!isset($fields['MemTotal'], $fields['MemFree'], $fields['Buffers'], $fields['Cached'])) {
+				return self::unreadable($_equipement, 'Memory', $_memory);
+			}
+			$memory_total = $fields['MemTotal'];
+			$memory_free = $fields['MemFree'];
+			// Cache : buff/cache de free (tampons, cache des fichiers, cache récupérable du noyau)
+			$memory_buffcache = $fields['Buffers'] + $fields['Cached'] + ($fields['SReclaimable'] ?? 0);
+			// Noyau antérieur à 3.14, sans MemAvailable : estimation de l'ancienne commande free (ligne
+			// « -/+ buffers/cache »)
+			$memory_available = $fields['MemAvailable'] ?? $memory_free + $fields['Buffers'] + $fields['Cached'];
+			$memory_used = $memory_total - $memory_available;
+			// Mémoire partagée (tmpfs, /dev/shm…) : comptée dans le cache, mais non libérable
+			$memory_shared = $fields['Shmem'] ?? null;
 		}
 
-		// if (stripos($_archKey, 'FreeBSD') === false) {
-			$memory_data = explode(' ', $_memory);
-			if (count($memory_data) != 5) {
-				return $result;
-			}
+		log::add('Monitoring', 'debug', '['. $_equipement .'] Memory :: Total = ' . $memory_total . ' | Used = ' . $memory_used . ' | Free = ' . $memory_free . ' | Buff/Cache = ' . $memory_buffcache . ' | Available = ' . $memory_available . ' | Shared = ' . ($memory_shared ?? 'N/A'));
 
-			// Total, Used, Free, Buff/Cache, Available, Used %, Free %, Buff/Cache %, Text
+		if ($memory_total != 0) {
+			$memory_used_percent = round($memory_used / $memory_total * 100, 1);
+			$memory_free_percent = round($memory_free / $memory_total * 100, 1);
+			$memory_available_percent = round($memory_available / $memory_total * 100, 1);
+		} else {
+			$memory_used_percent = 0.0;
+			$memory_free_percent = 0.0;
+			$memory_available_percent = 0.0;
+		}
 
-			if (stripos($_archKey, 'FreeBSD') !== false) {
-				$memory_total = intval(intval($memory_data[0]) / 1024);
-				$memory_used = intval(intval($memory_data[1]) / 1024);
-				$memory_free = intval(intval($memory_data[2]) / 1024);
-				$memory_buffcache = intval(intval($memory_data[3])	/ 1024);
-				$memory_available = intval(intval($memory_data[4])	/ 1024);
-			} else {
-				$memory_total = intval($memory_data[0]);
-				$memory_used = intval($memory_data[1]);
-				$memory_free = intval($memory_data[2]);
-				$memory_buffcache = intval($memory_data[3]);
-				$memory_available = intval($memory_data[4]);
-			}
+		log::add('Monitoring', 'debug', '['. $_equipement .'] Memory % :: Used = ' . $memory_used_percent . '% | Free = ' . $memory_free_percent . '% | Available = ' . $memory_available_percent . '%');
 
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory :: Total = ' . $memory_total . ' | Used = ' . $memory_used . ' | Free = ' . $memory_free . ' | Buff/Cache = ' . $memory_buffcache . ' | Available = ' . $memory_available);
+		$memory = __('Total', __FILE__) . ' : ' . $this->formatSize($memory_total, 'Ko') . ' - ' . __('Utilisée', __FILE__) . ' : ' . $this->formatSize($memory_used, 'Ko') . ' - ' . __('Disponible', __FILE__) . ' : ' . $this->formatSize($memory_available, 'Ko');
+		
+		// Convert to Mo, source in Ko. it's to avoid problem with big values in Jeedom History DB
+		$memory_total = $memory_total != 0 ? round($memory_total / 1024, 2) : 0.00;
+		$memory_used = $memory_used != 0 ? round($memory_used / 1024, 2) : 0.00;
+		$memory_free = $memory_free != 0 ? round($memory_free / 1024, 2) : 0.00;
+		$memory_buffcache = $memory_buffcache != 0 ? round($memory_buffcache / 1024, 2) : 0.00;
+		$memory_available = $memory_available != 0 ? round($memory_available / 1024, 2) : 0.00;
+		if ($memory_shared !== null) {
+			$memory_shared = $memory_shared != 0 ? round($memory_shared / 1024, 2) : 0.00;
+		}
 
-			if ($memory_total != 0) {
-				$memory_used_percent = round(($memory_used + $memory_buffcache) / $memory_total * 100, 1);
-				$memory_free_percent = round($memory_free / $memory_total * 100, 1);
-				$memory_available_percent = round($memory_available / $memory_total * 100, 1);
-			} else {
-				$memory_used_percent = 0.0;
-				$memory_free_percent = 0.0;
-				$memory_available_percent = 0.0;
-			}
-
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory % :: Used = ' . $memory_used_percent . '% | Free = ' . $memory_free_percent . '% | Available = ' . $memory_available_percent . '%');
-
-			$memory = __('Total', __FILE__) . ' : ' . $this->formatSize($memory_total, 'Ko') . ' - ' . __('Utilisée', __FILE__) . ' : ' . $this->formatSize($memory_used, 'Ko') . ' - ' . __('Disponible', __FILE__) . ' : ' . $this->formatSize($memory_available, 'Ko');
-			
-			// Convert to Mo, source in Ko. it's to avoid problem with big values in Jeedom History DB
-			$memory_total = $memory_total != 0 ? round($memory_total / 1024, 2) : 0.00;
-			$memory_used = $memory_used != 0 ? round($memory_used / 1024, 2) : 0.00;
-			$memory_free = $memory_free != 0 ? round($memory_free / 1024, 2) : 0.00;
-			$memory_buffcache = $memory_buffcache != 0 ? round($memory_buffcache / 1024, 2) : 0.00;
-			$memory_available = $memory_available != 0 ? round($memory_available / 1024, 2) : 0.00;
-			
-			$result = [$memory_total, $memory_used, $memory_free, $memory_buffcache, $memory_available, $memory_used_percent, $memory_free_percent, $memory_available_percent, $memory];
-
-		/* } else {
-			// FreeBSD
-			$memory_data = explode(' ', $_memory);
-			if (count($memory_data) != 2) {
-				return $result;
-			}
-
-			// Total, Used*, Free, Buff/Cache = N/A, Available = N/A, Free %, Used %, Text
-			$memory_total = intval($memory_data[0]);
-			$memory_free = intval($memory_data[1]);
-			$memory_used = $memory_total - $memory_free;
-
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Total :: ' . $memory_total);
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Free :: ' . $memory_free);
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Used :: ' . $memory_used);
-
-			if ($memory_total != 0) {
-				$memory_free_percent = round($memory_free / $memory_total * 100, 1);
-				$memory_used_percent = round($memory_used / $memory_total * 100, 1);
-			} else {
-				$memory_free_percent = 0.0;
-				$memory_used_percent = 0.0;
-			}
-
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Free % :: ' . $memory_free_percent);
-			log::add('Monitoring', 'debug', '['. $_equipement .'] Memory Used % :: ' . $memory_used_percent);
-
-			$memory = __('Total', __FILE__) . ' : ' . $this->formatSize($memory_total, 'Ko') . ' - ' . __('Utilisée', __FILE__) . ' : ' . $this->formatSize($memory_used, 'Ko') . ' - ' . __('Libre', __FILE__) . ' : ' . $this->formatSize($memory_free, 'Ko');
-			
-			// Convert to Mo, source in Ko. it's to avoid problem with big values in Jeedom History DB
-			$memory_total = $memory_total != 0 ? round($memory_total / 1024, 2) : 0.00;
-			$memory_used = $memory_used != 0 ? round($memory_used / 1024, 2) : 0.00;
-			$memory_free = $memory_free != 0 ? round($memory_free / 1024, 2) : 0.00;
-
-			$result = [$memory_total, $memory_used, $memory_free, 0, 0, $memory_used_percent, $memory_free_percent, 0.0, $memory];
-		} */
-		return $result;
+		return [$memory_total, $memory_used, $memory_free, $memory_buffcache, $memory_available, $memory_used_percent, $memory_free_percent, $memory_available_percent, $memory, $memory_shared];
 	}
 
-	public function formatLoadAvg(string $load): array {
-		$result = [0.0, 0.0, 0.0, ''];
-		if (empty($load)) {
-			return $result;
-		}
-		$load_data = explode(' ', $load);
-		if (count($load_data) < 3) {
-			return $result;
+	/**
+	 * Charge relevée : « 1min 5min 15min [autres champs] » (/proc/loadavg, sysctl vm.loadavg).
+	 *
+	 * @return array{float, float, float, string}|null charge sur 1, 5 et 15 minutes, texte ; null si la réponse est illisible (valeur non relevée)
+	 */
+	public function formatLoadAvg(string $load, string $equipement = ''): ?array {
+		$load_data = explode(' ', trim($load));
+		if (count($load_data) < 3 || !is_numeric($load_data[0]) || !is_numeric($load_data[1]) || !is_numeric($load_data[2])) {
+			return self::unreadable($equipement, 'Load', $load);
 		}
 		// Load 1, 5, 15
-		$load_1 = floatval($load_data[0]);
-		$load_5 = floatval($load_data[1]);
-		$load_15 = floatval($load_data[2]);
+		$load_1 = (float) $load_data[0];
+		$load_5 = (float) $load_data[1];
+		$load_15 = (float) $load_data[2];
 
 		$load_txt =  '1 min : ' . $load_1 . ' - 5 min : ' . $load_5 . ' - 15 min : ' . $load_15;
 
-		$result = [$load_1, $load_5, $load_15, $load_txt];
-		return $result;
+		return [$load_1, $load_5, $load_15, $load_txt];
 	}
 
-	public function formatHDD(string $hdd_value, string $hdd_name, string $equipement): array {
-		$result = [0.00, 0.00, 0.00, 0.0, 0.0, '']; // Total, Used, Free, Used %, Free %, Text
-
-		if (empty($hdd_value)) {
-			return $result;
+	/**
+	 * Disque relevé : « total utilisé libre utilisé% » en Ko (df -P). Une taille non numérique (« - », que df affiche pour
+	 * certains systèmes de fichiers) rend la réponse illisible.
+	 *
+	 * @return array{float, float, float, float, float, string}|null total, utilisé et libre en Mo, utilisé et libre en %, texte ; null si la réponse est illisible (valeur non relevée)
+	 */
+	public function formatHDD(string $hdd_value, string $hdd_name, string $equipement): ?array {
+		$hdd_data = explode(' ', trim($hdd_value));
+		if (count($hdd_data) != 4 || !self::allDigits(array_slice($hdd_data, 0, 3))) {
+			return self::unreadable($equipement, $hdd_name, $hdd_value);
 		}
 
-		$hdd_data = explode(' ', $hdd_value);
-		if (count($hdd_data) != 4) {
-			return $result;
-		}
-
-		$hdd_total = intval($hdd_data[0]);
-		$hdd_used = intval($hdd_data[1]);
-		$hdd_free = intval($hdd_data[2]);
+		$hdd_total = (int) $hdd_data[0];
+		$hdd_used = (int) $hdd_data[1];
+		$hdd_free = (int) $hdd_data[2];
 		if ($hdd_total != 0) {
 			$hdd_used_percent = round($hdd_used / $hdd_total * 100, 1);
 			$hdd_free_percent = round($hdd_free / $hdd_total * 100, 1);
@@ -3598,14 +2401,38 @@ class Monitoring extends eqLogic {
 		$hdd_free = $hdd_free != 0 ? round($hdd_free / 1024, 2) : 0.00;
 
 		// HDD Total, Used, Free, Used %, Free %, Text
-		$result = [$hdd_total, $hdd_used, $hdd_free, $hdd_used_percent, $hdd_free_percent, $hdd];			
-		return $result;	
+		return [$hdd_total, $hdd_used, $hdd_free, $hdd_used_percent, $hdd_free_percent, $hdd];
+	}
+
+	/**
+	 * Champs d'une réponse tous composés de chiffres (entiers positifs).
+	 *
+	 * @param list<string> $fields
+	 */
+	private static function allDigits(array $fields): bool {
+		foreach ($fields as $field) {
+			if (!ctype_digit($field)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Réponse d'une commande de relevé qui n'a pas le format attendu : la valeur est non relevée (null, voir
+	 * publishOnlyRead) au lieu de valeurs à 0. La réponse est journalisée en debug, sauf si elle est vide (la commande
+	 * l'a déjà journalisée).
+	 */
+	private static function unreadable(string $equipement, string $label, string $answer): null {
+		if (trim($answer) !== '') {
+			log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] ' . $label . ': unreadable answer (' . self::maskSecrets(trim($answer)) . ')');
+		}
+		return null;
 	}
 
 	public function formatSize(int $size, string $start = 'o'): string {
-		$units = array('o', 'Ko', 'Mo', 'Go', 'To');
+		$units = ['o', 'Ko', 'Mo', 'Go', 'To'];
 		$unitIndex = ($unitIndex = array_search($start, $units)) === false ? 0 : $unitIndex;
-		$size = intval($size);
 
 		while ($size >= 1024 && $unitIndex < count($units) - 1) {
 			$size /= 1024;
@@ -3614,10 +2441,13 @@ class Monitoring extends eqLogic {
 		return round($size, 2) . ' ' . $units[$unitIndex];
 	}
 
+	/**
+	 * @return array{float, string} fréquence en MHz, texte dans l'unité la plus lisible
+	 */
 	public function formatFreq(string $freq, string $start = 'MHz'): array {
-		$units = array('KHz', 'MHz', 'GHz');
+		$units = ['KHz', 'MHz', 'GHz'];
 		$unitIndex = ($unitIndex = array_search($start, $units)) === false ? 0 : $unitIndex;
-		$freq = floatval($freq);
+		$freq = (float) $freq;
 
 		if ($start == 'KHz') {
 			// Le résultat est toujours renvoyé en MHz
@@ -3635,18 +2465,27 @@ class Monitoring extends eqLogic {
 	}
 
 	public function formatTemp(string $temp): float {
-		$tempNum = floatval($temp);
-		if ($tempNum > 200) {
+		$tempNum = (float) $temp;
+		// Millidegrés (/sys) : au-delà de 200 en valeur absolue, négatifs compris
+		if (abs($tempNum) > 200) {
 			$tempNum = $tempNum / 1000;
 		}
 		return round($tempNum, 1, PHP_ROUND_HALF_UP);
 	}
 
-	public function formatUptime(string $uptime, string $type = 'uptime'): array {
+	/**
+	 * Uptime relevé : secondes depuis le démarrage, ou date du démarrage (« unix », FreeBSD).
+	 *
+	 * @return array{string, float}|null texte, durée en secondes ; null si la réponse est illisible (valeur non relevée)
+	 */
+	public function formatUptime(string $uptime, string $type = 'uptime', string $equipement = ''): ?array {
+		if (!is_numeric(trim($uptime))) {
+			return self::unreadable($equipement, 'Uptime', $uptime);
+		}
 		if ($type == 'unix') {
-			$uptimeNum = round(microtime(true) - floatval($uptime), 3);
+			$uptimeNum = round(microtime(true) - (float) $uptime, 3);
 		} else {
-			$uptimeNum = round(floatval($uptime), 3);
+			$uptimeNum = round((float) $uptime, 3);
 		}
 		
 		$days = sprintf('%0.0f', floor($uptimeNum / 86400));
@@ -3654,24 +2493,29 @@ class Monitoring extends eqLogic {
 		$minutes = sprintf('%0.0f', floor(fmod($uptimeNum, 3600) / 60));
 		$seconds = sprintf('%0.2f', fmod($uptimeNum, 60));
 		
-		$uptimeFormated = '';
-		if ($days != '0') {
-			$uptimeFormated .= $days . ' jour' . ($days == '1' ? '' : 's') . (($hours != '0' || $minutes != '0' || $seconds != '0.00') ? ', ' : '');
-		}
+		// Texte affiché par le widget : « 1 jour, 2h 3min 4.56s », sans les parties nulles
+		$parts = [];
 		if ($hours != '0') {
-			$uptimeFormated .= $hours . 'h ';
+			$parts[] = $hours . 'h';
 		}
 		if ($minutes != '0') {
-			$uptimeFormated .= $minutes . 'min ';
+			$parts[] = $minutes . 'min';
 		}
 		if ($seconds != '0.00') {
-			$uptimeFormated .= $seconds . 's';
+			$parts[] = $seconds . 's';
+		}
+		$uptimeFormated = implode(' ', $parts);
+		if ($days != '0') {
+			$daysText = sprintf($days == '1' ? __('%s jour', __FILE__) : __('%s jours', __FILE__), $days);
+			$uptimeFormated = $uptimeFormated === '' ? $daysText : $daysText . ', ' . $uptimeFormated;
 		}
 		return [$uptimeFormated, $uptimeNum];
 	}
 
-	public function getInformations() {
+	public function getInformations(): void {
 		$equipement = $this->getName();
+		// ID de l'hôte SSH tant que sa connexion est ouverte : fermée par le finally si le relevé s'interrompt
+		$openHostId = null;
 		try {
 			// Configuration Locale ou Distante
 			$confLocalOrRemote = $this->getConfiguration('localoudistant');
@@ -3686,6 +2530,21 @@ class Monitoring extends eqLogic {
 			$archSubKey = '';
 			$archKeyType = '';
 
+			// Valeurs relevées : null tant qu'elles ne sont pas lues (connexion SSH KO, case d'un NAS cochée pour un
+			// équipement local) ; la mise en forme le teste par isset() et prend alors sa valeur de repli
+			$cnx_ssh = $ARMv = $distri_name_value = $distri_bits = $os_version_value = null;
+			$uptime_value = $load_avg_value = $memory_value = $swap_value = null;
+			$hdd_value = $hdd_id = $network_value = $network_ip_value = $cpu_nb = null;
+			$cpu_freq = $cpu_freq_id = $cpu_temp = $cpu_temp_id = null;
+			$syno_model = $syno_version_file = $qnap_model_value = $os_build_value = $os_name_value = null;
+			$asus_model_value = $asus_fw_check_value = $asus_clients_value = null;
+			$asus_wifi2g_temp_value = $asus_wifi5g_temp_value = $asus_wan0_ip_value = null;
+			/** @var array<string, string> résultat des commandes personnalisées configurées, par commande (perso1 à perso4) */
+			$persoValues = [];
+			$multi_if_values = [];
+			/** @var array<string, string> valeur brute de chaque volume Synology relevé (voir SYNO_VOLUMES) */
+			$synoHddValues = [];
+
 			// Configuration spécifique à un équipement
 			$isSynology = ($this->getConfiguration('synology') == '1') ? true : false;
 			$isQNAP = ($this->getConfiguration('qnap') == '1') ? true : false;
@@ -3699,6 +2558,11 @@ class Monitoring extends eqLogic {
 					$network_cards = array_map('trim', explode(',', $multi_if_list));
 					foreach ($network_cards as $if_name) {
 						if (!empty($if_name)) {
+							$if_error = self::invalidInterfaceName($if_name);
+							if ($if_error !== null) {
+								log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $if_error . ' - interface not read');
+								continue;
+							}
 							$if_safe = preg_replace('/[^a-zA-Z0-9]/', '_', $if_name);
 							$cartesreseau_multi[$if_safe] = $if_name;
 						}
@@ -3709,8 +2573,10 @@ class Monitoring extends eqLogic {
 			// Configuration distante
 			if ($confLocalOrRemote == 'distant' && $this->getIsEnable()) {
 				[$cnx_ssh, $hostId] = $this->connectSSH();
-				
+
 				if ($cnx_ssh == 'OK') {
+					$openHostId = $hostId;
+
 					// OS Type
 					$osType = $isSynology ? "Synology" : ($isAsusWRT ? "AsusWRT" : ($isQNAP ? "QNAP" : ''));
 
@@ -3724,6 +2590,10 @@ class Monitoring extends eqLogic {
 					}
 
 					$cartereseau = $this->getNetworkCard($this->getConfiguration('cartereseau'), 'remote', $hostId, $archKey);
+					$cartereseauError = $cartereseau !== '' ? self::invalidInterfaceName($cartereseau) : null;
+					if ($cartereseauError !== null) {
+						log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $cartereseauError . ' - interface not read');
+					}
 					$commands = $this->getCommands($archKey, $archSubKey, $cartereseau, $cartesreseau_multi, 'remote');
 
 					$ARMv = (empty($ARMv) && isset($commands['ARMv'])) ? ($commands['ARMv'][0] === 'cmd' ? $this->execSSH($hostId, $commands['ARMv'][1], 'ARMv', $cmd_delay) : $commands['ARMv'][1]) : $ARMv;
@@ -3741,29 +2611,30 @@ class Monitoring extends eqLogic {
 					$uptime_value = $this->execSSH($hostId, $commands['uptime'], 'Uptime', $cmd_delay);
 					$load_avg_value = $this->execSSH($hostId, $commands['load_avg'], 'LoadAverage', $cmd_delay);
 					$memory_value = $this->execSSH($hostId, $commands['memory'], 'Memory', $cmd_delay);
-					$swap_value = $this->execSSH($hostId, $commands['swap'], 'Swap', $cmd_delay);
+					// Swap : commande à part (FreeBSD), sinon lu par la commande de la mémoire (/proc/meminfo)
+					$swap_value = isset($commands['swap']) ? $this->execSSH($hostId, $commands['swap'], 'Swap', $cmd_delay) : $memory_value;
 					
 					// Récupération des infos HDD
-					extract($this->getHDD($commands['hdd'], $equipement, 'remote', $hostId, $cmd_delay));
+					['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], 'remote', $hostId, $cmd_delay);
 
-					$network_value = $this->execSSH($hostId, $commands['network'], 'ReseauRXTX', $cmd_delay);
-					$network_ip_value = $this->execSSH($hostId, $commands['network_ip'], 'ReseauIP', $cmd_delay);
+					$network_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network'], 'NetworkRXTX', $cmd_delay) : '';
+					$network_ip_value = $cartereseauError === null ? $this->execSSH($hostId, $commands['network_ip'], 'NetworkIP', $cmd_delay) : '';
 					
 					// Récupération des informations des cartes réseau supplémentaires (mode distant)
 					$multi_if_values = [];
 					if (!empty($cartesreseau_multi)) {
 						foreach ($cartesreseau_multi as $if_safe => $if_name) {
 							$multi_if_values[$if_safe] = [
-								'network_value' => $this->execSSH($hostId, $commands['network_' . $if_safe], 'ReseauRXTX_' . $if_name, $cmd_delay),
-								'network_ip_value' => $this->execSSH($hostId, $commands['network_ip_' . $if_safe], 'ReseauIP_' . $if_name, $cmd_delay)
+								'network_value' => $this->execSSH($hostId, $commands['network_' . $if_safe], 'NetworkRXTX_' . $if_name, $cmd_delay),
+								'network_ip_value' => $this->execSSH($hostId, $commands['network_ip_' . $if_safe], 'NetworkIP_' . $if_name, $cmd_delay)
 							];
 						}
 					}
 					
 					$cpu_nb = $this->execSSH($hostId, $commands['cpu_nb'], 'NbCPU', $cmd_delay);
 					
-					extract($this->getCPUFreq($commands['cpu_freq'], $equipement, 'remote', $hostId, $cmd_delay));
-					extract($this->getCPUTemp($commands['cpu_temp'], $equipement, 'remote', $hostId, $cmd_delay));
+					['cpu_freq' => $cpu_freq, 'cpu_freq_id' => $cpu_freq_id] = $this->getCPUFreq($commands['cpu_freq'], 'remote', $hostId, $cmd_delay);
+					['cpu_temp' => $cpu_temp, 'cpu_temp_id' => $cpu_temp_id] = $this->getCPUTemp($commands['cpu_temp'], $equipement, 'remote', $hostId, $cmd_delay);
 
 					if ($isSynology) {
 						$syno_model_cmd = $this->getConfiguration('syno_alt_name') == '1' ? $commands['syno_model_alt'] : $commands['syno_model'];
@@ -3771,11 +2642,9 @@ class Monitoring extends eqLogic {
 
 						$syno_version_file = $this->execSSH($hostId, $commands['syno_version'], 'SynoVersion', $cmd_delay);
 						
-						$syno_hddv2_value = $this->getConfiguration('synologyv2') == '1' ? $this->execSSH($hostId, $commands['syno_hddv2'], 'SynoHDDv2', $cmd_delay) : '';
-						$syno_hddv3_value = $this->getConfiguration('synologyv3') == '1' ? $this->execSSH($hostId, $commands['syno_hddv3'], 'SynoHDDv3', $cmd_delay) : '';
-						$syno_hddv4_value = $this->getConfiguration('synologyv4') == '1' ? $this->execSSH($hostId, $commands['syno_hddv4'], 'SynoHDDv4', $cmd_delay) : '';
-						$syno_hddusb_value = $this->getConfiguration('synologyusb') == '1' ? $this->execSSH($hostId, $commands['syno_hddusb'], 'SynoHDDUSB', $cmd_delay) : '';
-						$syno_hddesata_value = $this->getConfiguration('synologyesata') == '1' ? $this->execSSH($hostId, $commands['syno_hddesata'], 'SynoHDDeSATA', $cmd_delay) : '';
+						foreach (self::SYNO_VOLUMES as $volume => [$configKey, $cmdName]) {
+							$synoHddValues[$volume] = $this->getConfiguration($configKey) == '1' ? $this->execSSH($hostId, $commands['syno_' . $volume], $cmdName, $cmd_delay) : '';
+						}
 					}
 
 					if ($isQNAP) {
@@ -3794,12 +2663,13 @@ class Monitoring extends eqLogic {
 						// Récupération du nombre de la liste des clients WIFI au format JSON
 						$asus_clients_value = $this->execSSH($hostId, $commands['clients'], 'AsusWRT Clients', $cmd_delay);
 						// Récupération de la température des cartes Wifi
-						// Pour la 2.4G, si le champ de configuration est vide, on exécute la commande par défaut sinon en remplace la valeur eth1 par celle définie dans la conf
-						// Pour la 5G, si le champ de configuration est vide, on exécute la commande par défaut sinon en remplace la valeur eth2 par celle définie dans la conf
-						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 2.4Ghz :: ' . ($this->getConfiguration('asuswrt_wifi2g_if', '') == '' ? 'eth1 (défaut)' : $this->getConfiguration('asuswrt_wifi2g_if', '')));
-						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 5Ghz :: ' . ($this->getConfiguration('asuswrt_wifi5g_if', '') == '' ? 'eth2 (défaut)' : $this->getConfiguration('asuswrt_wifi5g_if', '')));
-						$asus_wifi2g_temp_value = $this->execSSH($hostId, $this->getConfiguration('asuswrt_wifi2g_if', '') == '' ? $commands['wifi2g_temp'] : str_replace('eth1', $this->getConfiguration('asuswrt_wifi2g_if', ''), $commands['wifi2g_temp']), 'AsusWRT WiFi 2.4G Temp', $cmd_delay);
-						$asus_wifi5g_temp_value = $this->execSSH($hostId, $this->getConfiguration('asuswrt_wifi5g_if', '') == '' ? $commands['wifi5g_temp'] : str_replace('eth2', $this->getConfiguration('asuswrt_wifi5g_if', ''), $commands['wifi5g_temp']), 'AsusWRT WiFi 5G Temp', $cmd_delay);
+						// Ports de la configuration, à la place de ceux des commandes (eth1 et eth2)
+						$wifi2g_if = trim($this->getConfiguration('asuswrt_wifi2g_if', '')) ?: self::ASUSWRT_WIFI_PORTS['asuswrt_wifi2g_if'];
+						$wifi5g_if = trim($this->getConfiguration('asuswrt_wifi5g_if', '')) ?: self::ASUSWRT_WIFI_PORTS['asuswrt_wifi5g_if'];
+						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 2.4Ghz :: ' . $wifi2g_if);
+						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] AsusWRT Port WiFi 5Ghz :: ' . $wifi5g_if);
+						$asus_wifi2g_temp_value = $this->execSSH($hostId, str_replace('eth1', $wifi2g_if, $commands['wifi2g_temp']), 'AsusWRT WiFi 2.4G Temp', $cmd_delay);
+						$asus_wifi5g_temp_value = $this->execSSH($hostId, str_replace('eth2', $wifi5g_if, $commands['wifi5g_temp']), 'AsusWRT WiFi 5G Temp', $cmd_delay);
 						$asus_wan0_ip_value = $this->execSSH($hostId, $commands['wan0_ip'], 'AsusWRT WAN IP', $cmd_delay);
 					}
 
@@ -3819,41 +2689,31 @@ class Monitoring extends eqLogic {
 
 					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] Uptime = ' . $uptime_value . ' | LoadAverage = ' . $load_avg_value);
 
-					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] Memory = ' . $memory_value . ' | Swap = ' . $swap_value . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
+					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] Memory = ' . $memory_value . (isset($commands['swap']) ? ' | Swap = ' . $swap_value : '') . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
 
 					if ($isSynology) {
-						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] SynoHDDv2 = ' . $syno_hddv2_value . ' | SynoHDDv3 = ' . $syno_hddv3_value . ' | SynoHDDv4 = ' . $syno_hddv4_value . ' | SynoHDDUSB = ' . $syno_hddusb_value . ' | SynoHDDeSATA = ' . $syno_hddesata_value);
+						$synoHddLog = [];
+						foreach (self::SYNO_VOLUMES as $volume => [, $cmdName]) {
+							$synoHddLog[] = $cmdName . ' = ' . $synoHddValues[$volume];
+						}
+						log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] ' . implode(' | ', $synoHddLog));
 					}
 
-					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] ReseauRXTX = ' . $network_value . ' | ReseauIP = ' . $network_ip_value);
+					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] NetworkRXTX = ' . $network_value . ' | NetworkIP = ' . $network_ip_value);
 
 					log::add('Monitoring', 'debug', '['. $equipement .'][REMOTE] NbCPU = ' . $cpu_nb . ' | CPUFreq = ' . $cpu_freq . ' (Id: ' . $cpu_freq_id . ') | CPUTemp = ' . $cpu_temp . ' (Id: ' . $cpu_temp_id . ')');
 
-					// Perso1 Command
-					$perso1_cmd = $this->getCmdPerso('perso1');
-					$perso1 = !empty($perso1_cmd) ? $this->execSSH($hostId, $perso1_cmd, 'Perso1', $cmd_delay) : '';
-
-					// Perso2 Command
-					$perso2_cmd = $this->getCmdPerso('perso2');
-					$perso2 = !empty($perso2_cmd) ? $this->execSSH($hostId, $perso2_cmd, 'Perso2', $cmd_delay) : '';
-
-					// Perso3 Command
-					$perso3_cmd = $this->getCmdPerso('perso3');
-					$perso3 = !empty($perso3_cmd) ? $this->execSSH($hostId, $perso3_cmd, 'Perso3', $cmd_delay) : '';
-
-					// Perso4 Command
-					$perso4_cmd = $this->getCmdPerso('perso4');
-					$perso4 = !empty($perso4_cmd) ? $this->execSSH($hostId, $perso4_cmd, 'Perso4', $cmd_delay) : '';
-
-					// Fermeture explicite de la connexion SSH
-					if (class_exists('sshmanager') && method_exists('sshmanager', 'closeConnection')) {
-						try {
-							sshmanager::closeConnection($hostId);
-							log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-CNX] Connexion SSH fermée');
-						} catch (Exception $e) {
-							log::add('Monitoring', 'warning', '['. $this->getName() .'][SSH-CNX] Erreur lors de la fermeture :: ' . $e->getMessage());
+					// Commandes personnalisées : seules celles qui ont une commande sont relevées (Perso1 à Perso4)
+					foreach (['perso1', 'perso2', 'perso3', 'perso4'] as $persoKey) {
+						$persoCmd = $this->getCmdPerso($persoKey);
+						if ($persoCmd !== '') {
+							$persoValues[$persoKey] = $this->execSSH($hostId, $persoCmd, ucfirst($persoKey), $cmd_delay, true);
 						}
 					}
+
+					// Fermeture dès la dernière commande ; après une erreur, par le finally
+					$this->closeSSH($openHostId);
+					$openHostId = null;
 				}
 			}
 			// Configuration locale
@@ -3868,6 +2728,10 @@ class Monitoring extends eqLogic {
 				}
 
 				$cartereseau = $this->getNetworkCard($this->getConfiguration('cartereseau'), 'local');
+				$cartereseauError = $cartereseau !== '' ? self::invalidInterfaceName($cartereseau) : null;
+				if ($cartereseauError !== null) {
+					log::add('Monitoring', 'warning', '[' . $equipement . '][NETWORK] ' . $cartereseauError . ' - interface not read');
+				}
 				$commands = $this->getCommands($archKey, $archSubKey, $cartereseau, $cartesreseau_multi, 'local');
 
 				$ARMv = (empty($ARMv) && isset($commands['ARMv'])) ? ($commands['ARMv'][0] === 'cmd' ? $this->execSRV($commands['ARMv'][1], 'ARMv', true, $cmd_delay) : $commands['ARMv'][1]) : $ARMv;
@@ -3878,48 +2742,41 @@ class Monitoring extends eqLogic {
 				$uptime_value = $this->execSRV($commands['uptime'], 'Uptime', true, $cmd_delay);
 				$load_avg_value = $this->execSRV($commands['load_avg'], 'LoadAverage', true, $cmd_delay);
 				$memory_value = $this->execSRV($commands['memory'], 'Memory', true, $cmd_delay);
-				$swap_value = $this->execSRV($commands['swap'], 'Swap', true, $cmd_delay);
-				$network_value = $this->execSRV($commands['network'], 'ReseauRXTX', true, $cmd_delay);
-				$network_ip_value = $this->execSRV($commands['network_ip'], 'ReseauIP', true, $cmd_delay);
+				// Swap : commande à part (FreeBSD), sinon lu par la commande de la mémoire (/proc/meminfo)
+				$swap_value = isset($commands['swap']) ? $this->execSRV($commands['swap'], 'Swap', true, $cmd_delay) : $memory_value;
+				$network_value = $cartereseauError === null ? $this->execSRV($commands['network'], 'NetworkRXTX', true, $cmd_delay) : '';
+				$network_ip_value = $cartereseauError === null ? $this->execSRV($commands['network_ip'], 'NetworkIP', true, $cmd_delay) : '';
 				
 				// Récupération des informations des cartes réseau supplémentaires (mode local)
 				$multi_if_values = [];
 				if (!empty($cartesreseau_multi)) {
 					foreach ($cartesreseau_multi as $if_safe => $if_name) {
 						$multi_if_values[$if_safe] = [
-							'network_value' => $this->execSRV($commands['network_' . $if_safe], 'ReseauRXTX_' . $if_name, true, $cmd_delay),
-							'network_ip_value' => $this->execSRV($commands['network_ip_' . $if_safe], 'ReseauIP_' . $if_name, true, $cmd_delay)
+							'network_value' => $this->execSRV($commands['network_' . $if_safe], 'NetworkRXTX_' . $if_name, true, $cmd_delay),
+							'network_ip_value' => $this->execSRV($commands['network_ip_' . $if_safe], 'NetworkIP_' . $if_name, true, $cmd_delay)
 						];
 					}
 				}
 				
 				$cpu_nb = $this->execSRV($commands['cpu_nb'], 'NbCPU', true, $cmd_delay);
 
-				extract($this->getHDD($commands['hdd'], $equipement, 'local', null, $cmd_delay));
-				extract($this->getCPUFreq($commands['cpu_freq'], $equipement, 'local', null, $cmd_delay));
-				extract($this->getCPUTemp($commands['cpu_temp'], $equipement, 'local', null, $cmd_delay));
+				['hdd_value' => $hdd_value, 'hdd_id' => $hdd_id] = $this->getHDD($commands['hdd'], 'local', null, $cmd_delay);
+				['cpu_freq' => $cpu_freq, 'cpu_freq_id' => $cpu_freq_id] = $this->getCPUFreq($commands['cpu_freq'], 'local', null, $cmd_delay);
+				['cpu_temp' => $cpu_temp, 'cpu_temp_id' => $cpu_temp_id] = $this->getCPUTemp($commands['cpu_temp'], $equipement, 'local', null, $cmd_delay);
 				
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] ARMv = ' . $ARMv . ' | DistriName = ' . $distri_name_value . ' | DistriBits = ' . $distri_bits . ' | OsVersion = ' . $os_version_value);
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] Uptime = ' . $uptime_value . ' | LoadAverage = ' . $load_avg_value);
-				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] Memory = ' . $memory_value . ' | Swap = ' . $swap_value . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
-				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] ReseauRXTX = ' . $network_value . ' | ReseauIP = ' . $network_ip_value);
+				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] Memory = ' . $memory_value . (isset($commands['swap']) ? ' | Swap = ' . $swap_value : '') . ' | HDD = ' . $hdd_value . ' (Id: ' . $hdd_id . ')');
+				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] NetworkRXTX = ' . $network_value . ' | NetworkIP = ' . $network_ip_value);
 				log::add('Monitoring', 'debug', '['. $equipement .'][LOCAL] NbCPU = ' . $cpu_nb . ' | CPUFreq = ' . $cpu_freq . ' (Id: ' . $cpu_freq_id . ') | CPUTemp = ' . $cpu_temp . ' (Id: ' . $cpu_temp_id . ')');
 
-				// Perso1 Command
-				$perso1_cmd = $this->getCmdPerso('perso1');
-				$perso1 = !empty($perso1_cmd) ? $this->execSRV($perso1_cmd, 'Perso1', true, $cmd_delay) : '';
-
-				// Perso2 Command
-				$perso2_cmd = $this->getCmdPerso('perso2');
-				$perso2 = !empty($perso2_cmd) ? $this->execSRV($perso2_cmd, 'Perso2', true, $cmd_delay) : '';
-
-				// Perso3 Command
-				$perso3_cmd = $this->getCmdPerso('perso3');
-				$perso3 = !empty($perso3_cmd) ? $this->execSRV($perso3_cmd, 'Perso3', true, $cmd_delay) : '';
-
-				// Perso4 Command
-				$perso4_cmd = $this->getCmdPerso('perso4');
-				$perso4 = !empty($perso4_cmd) ? $this->execSRV($perso4_cmd, 'Perso4', true, $cmd_delay) : '';
+				// Commandes personnalisées : seules celles qui ont une commande sont relevées (Perso1 à Perso4)
+				foreach (['perso1', 'perso2', 'perso3', 'perso4'] as $persoKey) {
+					$persoCmd = $this->getCmdPerso($persoKey);
+					if ($persoCmd !== '') {
+						$persoValues[$persoKey] = $this->execSRV($persoCmd, ucfirst($persoKey), true, $cmd_delay);
+					}
+				}
 			}
 	
 			// Traitement des données récupérées
@@ -3928,34 +2785,36 @@ class Monitoring extends eqLogic {
 				if ($this->getConfiguration('localoudistant') == 'local' || $cnx_ssh == 'OK') {
 
 					// Synology (New)
+					/** @var array<string, mixed> valeurs des volumes Synology, par commande de l'équipement */
+					$synoResults = [];
+					/** @var array<string, int> précision des statistiques des volumes Synology, par commande */
+					$synoStats = [];
+					/** @var array<string, bool> volume Synology relevé (réponse lisible), par volume */
+					$synoRead = [];
 					if ($isSynology) {
 						// Syno DistriName (New)
 						$distri_name = isset($syno_version_file, $syno_model) ? $this->getSynoVersion($syno_version_file, $syno_model, $equipement) : '';
 						log::add('Monitoring', 'debug', '['. $equipement .'] Syno DistriName :: ' . $distri_name);
 
-						// Syno Volume 2
-						if ($this->getConfiguration('synologyv2') == '1') {
-							[$syno_hddv2_total, $syno_hddv2_used, $syno_hddv2_free, $syno_hddv2_used_percent, $syno_hddv2_free_percent, $syno_hddv2] = isset($syno_hddv2_value) ? $this->formatHDD($syno_hddv2_value, 'Syno HDDv2', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
-						}
-
-						// Syno Volume 3
-						if ($this->getConfiguration('synologyv3') == '1') {
-							[$syno_hddv3_total, $syno_hddv3_used, $syno_hddv3_free, $syno_hddv3_used_percent, $syno_hddv3_free_percent, $syno_hddv3] = isset($syno_hddv3_value) ? $this->formatHDD($syno_hddv3_value, 'Syno HDDv3', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
-						}
-
-						// Syno Volume 4
-						if ($this->getConfiguration('synologyv4') == '1') {
-							[$syno_hddv4_total, $syno_hddv4_used, $syno_hddv4_free, $syno_hddv4_used_percent, $syno_hddv4_free_percent, $syno_hddv4] = isset($syno_hddv4_value) ? $this->formatHDD($syno_hddv4_value, 'Syno HDDv4', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
-						}
-						
-						// Syno Volume USB
-						if ($this->getConfiguration('synologyusb') == '1') {
-							[$syno_hddusb_total, $syno_hddusb_used, $syno_hddusb_free, $syno_hddusb_used_percent, $syno_hddusb_free_percent, $syno_hddusb] = isset($syno_hddusb_value) ? $this->formatHDD($syno_hddusb_value, 'Syno HDDUSB', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
-						}
-
-						// Syno Volume eSATA
-						if ($this->getConfiguration('synologyesata') == '1') {
-							[$syno_hddesata_total, $syno_hddesata_used, $syno_hddesata_free, $syno_hddesata_used_percent, $syno_hddesata_free_percent, $syno_hddesata] = isset($syno_hddesata_value) ? $this->formatHDD($syno_hddesata_value, 'Syno HDDeSATA', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
+						// Volumes Synology activés : valeurs envoyées aux commandes « syno_<volume>… »
+						foreach (self::SYNO_VOLUMES as $volume => [$configKey, , $formatName]) {
+							if ($this->getConfiguration($configKey) != '1') {
+								continue;
+							}
+							// Volume absent de la réponse ou illisible : non relevé (null)
+							$synoHdd = isset($synoHddValues[$volume]) ? $this->formatHDD($synoHddValues[$volume], $formatName, $equipement) : null;
+							$synoRead[$volume] = $synoHdd !== null;
+							[$total, $used, $free, $usedPercent, $freePercent, $text] = $synoHdd ?? array_fill(0, 6, null);
+							$prefix = 'syno_' . $volume;
+							$synoResults += [
+								$prefix => $text,
+								$prefix . '_total' => $total,
+								$prefix . '_used' => $used,
+								$prefix . '_free' => $free,
+								$prefix . '_used_percent' => $usedPercent,
+								$prefix . '_free_percent' => $freePercent,
+							];
+							$synoStats[$prefix . '_free_percent'] = 1;
 						}
 					} elseif ($isQNAP) {
 						// QNAP DistriName
@@ -3967,46 +2826,50 @@ class Monitoring extends eqLogic {
 						log::add('Monitoring', 'debug', '['. $equipement .'] AsusWRT DistriName :: ' . $distri_name);
 					} elseif ($archKey == 'medion') {
 						// Medion DistriName (New)
-						$distri_name = isset($distri_name_value, $os_version_value) ? 'Medion/Linux ' . $os_version_value . ' (' . trim($distri_name_value) . ')' : '';
+						$distri_name = 'Medion/Linux ' . $os_version_value . ' (' . trim($distri_name_value) . ')';
 						log::add('Monitoring', 'debug', '['. $equipement .'] Medion DistriName :: ' . $distri_name);
 					} else {
 						// General DistriName (New)
-						$distri_name = isset($distri_name_value, $distri_bits, $ARMv) ? trim($distri_name_value) . ' ' . $distri_bits . 'bits (' . $ARMv . ')' : '';
+						$distri_name = trim($distri_name_value) . ' ' . $distri_bits . 'bits (' . $ARMv . ')';
 						log::add('Monitoring', 'debug', '['. $equipement .'] General DistriName :: ' . $distri_name);
 					}
 	
+					// Valeurs du CPU relevées ou non, avant leur mise en forme (formatCPU les remplace)
+					$cpuNbRead = (string) $cpu_nb !== '';
+					$cpuFreqRead = (string) $cpu_freq !== '';
+					$cpuTempRead = (string) $cpu_temp !== '';
+
 					// Uptime (New)
-					if ($archKey == 'FreeBSD') {
-						[$uptime, $uptime_sec] = isset($uptime_value) ? $this->formatUptime($uptime_value, 'unix') : ['', 0];
-					} else {
-						[$uptime, $uptime_sec] = isset($uptime_value) ? $this->formatUptime($uptime_value) : ['', 0];
-					}
+					$uptimeResult = $this->formatUptime((string) $uptime_value, $archKey == 'FreeBSD' ? 'unix' : 'uptime', $equipement);
+					[$uptime, $uptime_sec] = $uptimeResult ?? array_fill(0, 2, null);
 	
 					// LoadAverage (New)
-					[$load_avg_1mn, $load_avg_5mn, $load_avg_15mn, $load_avg] = isset($load_avg_value) ? $this->formatLoadAvg($load_avg_value) : [0.0, 0.0, 0.0, ''];
+					$loadResult = $this->formatLoadAvg((string) $load_avg_value, $equipement);
+					[$load_avg_1mn, $load_avg_5mn, $load_avg_15mn, $load_avg] = $loadResult ?? array_fill(0, 4, null);
 	
 					// Memory (New)
-					[$memory_total, $memory_used, $memory_free, $memory_buffcache, $memory_available, $memory_used_percent, $memory_free_percent, $memory_available_percent, $memory] = isset($memory_value) ? $this->formatMemory($memory_value, $archKey, $equipement) : [0, 0, 0, 0, 0, 0.0, 0.0, 0.0, ''];
+					// Réponse illisible : null (valeurs non relevées, voir $readGroups)
+					$memoryResult = $this->formatMemory($memory_value, $archKey, $equipement);
+					[$memory_total, $memory_used, $memory_free, $memory_buffcache, $memory_available, $memory_used_percent, $memory_free_percent, $memory_available_percent, $memory, $memory_shared] = $memoryResult ?? array_fill(0, 10, null);
 	
 					// Swap (New)
-					[$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap_display] = isset($swap_value) ? $this->formatSwap($swap_value, $equipement) : [0, 0, 0, 0.0, 0.0, ''];
+					$swapResult = $this->formatSwap((string) $swap_value, $equipement, $archKey);
+					[$swap_total, $swap_used, $swap_free, $swap_used_percent, $swap_free_percent, $swap_display] = $swapResult ?? array_fill(0, 6, null);
 	
 					// Réseau (New)
-					[$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos] = isset($network_value) ? $this->formatNetwork($network_value, $network_ip_value, $equipement) : [0, 0, '', '', '', ''];
+					$networkResult = $this->formatNetwork((string) $network_value, (string) $network_ip_value, $equipement);
+					[$network_tx, $network_rx, $network_name, $network_ip, $network, $network_infos] = $networkResult ?? array_fill(0, 6, null);
 	
 					// HDD (New)
-					[$hdd_total, $hdd_used, $hdd_free, $hdd_used_percent, $hdd_free_percent, $hdd] = isset($hdd_value) ? $this->formatHDD($hdd_value, 'HDD', $equipement) : [0, 0, 0, 0.0, 0.0, ''];
+					$hddResult = $this->formatHDD($hdd_value, 'HDD', $equipement);
+					[$hdd_total, $hdd_used, $hdd_free, $hdd_used_percent, $hdd_free_percent, $hdd] = $hddResult ?? array_fill(0, 6, null);
 					
 					// CPU (New)
-					[$cpu, $cpu_freq, $cpu_temp] = isset($cpu_nb, $cpu_freq, $cpu_temp) ? $this->formatCPU($cpu_nb, $cpu_freq, $cpu_temp, $ARMv, $equipement) : ['', 0, 0];
+					[$cpu, $cpu_freq, $cpu_temp] = $this->formatCPU($cpu_nb, $cpu_freq, $cpu_temp, $ARMv, $equipement);
 
 					// Array des résultats
-					if (!isset($perso1)) {$perso1 = '';}
-					if (!isset($perso2)) {$perso2 = '';}
-					if (!isset($perso3)) {$perso3 = '';}
-					if (!isset($perso4)) {$perso4 = '';}
 	
-					$dataresult = array(
+					$dataresult = [
 						'cnx_ssh' => $cnx_ssh,
 						'distri_name' => $distri_name,
 						'os_version' => $os_version_value,
@@ -4047,16 +2910,20 @@ class Monitoring extends eqLogic {
 						'cpu_temp' => $cpu_temp,
 						'cpu_nb' => $cpu_nb,
 						'cpu_freq' => $cpu_freq,
-						'perso1' => $perso1,
-						'perso2' => $perso2,
-						'perso3' => $perso3,
-						'perso4' => $perso4
-					);
+					];
+					// Mémoire partagée : publiée seulement quand la commande mémoire la donne (ni FreeBSD, ni noyau ancien)
+					if ($memory_shared !== null) {
+						$dataresult['memory_shared'] = $memory_shared;
+					}
 					
 					// Ajout des données des cartes réseau supplémentaires dans $dataresult
+					/** @var array<string, bool> carte supplémentaire relevée (réponse lisible), par carte */
+					$multiIfRead = [];
 					if (!empty($multi_if_values)) {
 						foreach ($multi_if_values as $if_safe => $if_data) {
-							[$if_tx, $if_rx, $if_name, $if_ip, $if_network, $if_infos] = $this->formatNetwork($if_data['network_value'], $if_data['network_ip_value'], $equipement);
+							$ifResult = $this->formatNetwork((string) $if_data['network_value'], (string) $if_data['network_ip_value'], $equipement);
+							$multiIfRead[$if_safe] = $ifResult !== null;
+							[$if_tx, $if_rx, $if_name, $if_ip, $if_network, $if_infos] = $ifResult ?? array_fill(0, 6, null);
 							$dataresult['network_tx_' . $if_safe] = $if_tx;
 							$dataresult['network_rx_' . $if_safe] = $if_rx;
 							$dataresult['network_name_' . $if_safe] = $if_name;
@@ -4066,7 +2933,7 @@ class Monitoring extends eqLogic {
 						}
 					}
 
-					$dataresult_stats = array(
+					$dataresult_stats = [
 						'load_avg_1mn' => 2,
 						'load_avg_5mn' => 2,
 						'load_avg_15mn' => 2,
@@ -4074,89 +2941,15 @@ class Monitoring extends eqLogic {
 						'swap_free_percent' => 1,
 						'memory_available_percent' => 1,
 						'cpu_temp' => 1,
-						'perso1' => 2,
-						'perso2' => 2,
-						'perso3' => 2,
-						'perso4' => 2
-					);
+					];
 
-					if ($isSynology) {
-						if ($this->getConfiguration('synologyv2') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddv2' => $syno_hddv2,
-								'syno_hddv2_total' => $syno_hddv2_total,
-								'syno_hddv2_used' => $syno_hddv2_used,
-								'syno_hddv2_free' => $syno_hddv2_free,
-								'syno_hddv2_used_percent' => $syno_hddv2_used_percent,
-								'syno_hddv2_free_percent' => $syno_hddv2_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddv2_free_percent' => 1,
-							]);
-						}
-						if ($this->getConfiguration('synologyv3') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddv3' => $syno_hddv3,
-								'syno_hddv3_total' => $syno_hddv3_total,
-								'syno_hddv3_used' => $syno_hddv3_used,
-								'syno_hddv3_free' => $syno_hddv3_free,
-								'syno_hddv3_used_percent' => $syno_hddv3_used_percent,
-								'syno_hddv3_free_percent' => $syno_hddv3_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddv3_free_percent' => 1,
-							]);
-						}
-						if ($this->getConfiguration('synologyv4') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddv4' => $syno_hddv4,
-								'syno_hddv4_total' => $syno_hddv4_total,
-								'syno_hddv4_used' => $syno_hddv4_used,
-								'syno_hddv4_free' => $syno_hddv4_free,
-								'syno_hddv4_used_percent' => $syno_hddv4_used_percent,
-								'syno_hddv4_free_percent' => $syno_hddv4_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddv4_free_percent' => 1,
-							]);
-						}
-
-						if ($this->getConfiguration('synologyusb') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddusb' => $syno_hddusb,
-								'syno_hddusb_total' => $syno_hddusb_total,
-								'syno_hddusb_used' => $syno_hddusb_used,
-								'syno_hddusb_used_percent' => $syno_hddusb_used_percent,
-								'syno_hddusb_free' => $syno_hddusb_free,
-								'syno_hddusb_free_percent' => $syno_hddusb_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddusb_free_percent' => 1,
-							]);
-						}
-						if ($this->getConfiguration('synologyesata') == '1') {
-							$dataresult = array_merge($dataresult, [
-								'syno_hddesata' => $syno_hddesata,
-								'syno_hddesata_total' => $syno_hddesata_total,
-								'syno_hddesata_used' => $syno_hddesata_used,
-								'syno_hddesata_used_percent' => $syno_hddesata_used_percent,
-								'syno_hddesata_free' => $syno_hddesata_free,
-								'syno_hddesata_free_percent' => $syno_hddesata_free_percent,
-							]);
-
-							$dataresult_stats = array_merge($dataresult_stats, [
-								'syno_hddesata_free_percent' => 1,
-							]);
-						}
-					}
+					$dataresult = array_merge($dataresult, $synoResults);
+					$dataresult_stats = array_merge($dataresult_stats, $synoStats);
 
 					if ($isAsusWRT) {
 						// AsusWRT Values
-						[$asus_clients, $asus_clients_nb, $asus_clients_wifi_2G, $asus_clients_wifi_5G, $asus_clients_wired] = isset($asus_clients_value) ? $this->formatAsusWRTClients($asus_clients_value, $equipement) : ['', 0, 0, 0, 0];
+						$asusClientsResult = $this->formatAsusWRTClients((string) $asus_clients_value, $equipement);
+						[$asus_clients, $asus_clients_nb, $asus_clients_wifi_2G, $asus_clients_wifi_5G, $asus_clients_wired] = $asusClientsResult ?? array_fill(0, 5, null);
 						$asus_wifi_temp = $this->formatAsusWRTWifiTemp($asus_wifi2g_temp_value ?? '', $asus_wifi5g_temp_value ?? '', $equipement);
 
 						$dataresult = array_merge($dataresult, [
@@ -4171,6 +2964,51 @@ class Monitoring extends eqLogic {
 							'asus_clients_wired' => $asus_clients_wired,
 							'asus_wan0_ip' => $asus_wan0_ip_value ?? ''
 						]);
+					}
+
+					// Valeurs non relevées (commande en échec, délai dépassé, aucune source) : non publiées, la dernière valeur
+					// reste (publishOnlyRead)
+					$readGroups = [
+						'Uptime' => [$uptimeResult !== null, ['uptime', 'uptime_sec']],
+						'Load' => [$loadResult !== null, ['load_avg', 'load_avg_1mn', 'load_avg_5mn', 'load_avg_15mn']],
+						'Memory' => [$memoryResult !== null, ['memory', 'memory_total', 'memory_used', 'memory_free', 'memory_buffcache', 'memory_available', 'memory_free_percent', 'memory_used_percent', 'memory_available_percent']],
+						'Swap' => [$swapResult !== null, ['swap', 'swap_free_percent', 'swap_used_percent', 'swap_total', 'swap_used', 'swap_free']],
+						'Network' => [$networkResult !== null, ['network', 'network_infos', 'network_tx', 'network_rx', 'network_name', 'network_ip']],
+						'Disk' => [$hddResult !== null, ['hdd', 'hdd_total', 'hdd_used', 'hdd_free', 'hdd_used_percent', 'hdd_free_percent']],
+						'CPU count' => [$cpuNbRead, ['cpu_nb', 'cpu']],
+						'CPU frequency' => [$cpuFreqRead, ['cpu_freq']],
+						'CPU temperature' => [$cpuTempRead, ['cpu_temp']],
+					];
+					// Commandes personnalisées relevées (configurées) : valeur, statistiques et suivi de leur lecture
+					foreach ($persoValues as $persoKey => $persoValue) {
+						$dataresult[$persoKey] = $persoValue;
+						$dataresult_stats[$persoKey] = 2;
+						$readGroups[ucfirst($persoKey)] = [$persoValue !== '', [$persoKey]];
+					}
+					foreach ($multi_if_values as $if_safe => $if_data) {
+						$readGroups['Network ' . $cartesreseau_multi[$if_safe]] = [$multiIfRead[$if_safe] ?? false, ['network_' . $if_safe, 'network_infos_' . $if_safe, 'network_tx_' . $if_safe, 'network_rx_' . $if_safe, 'network_name_' . $if_safe, 'network_ip_' . $if_safe]];
+					}
+					if ($isSynology) {
+						foreach (self::SYNO_VOLUMES as $volume => [$configKey, , $formatName]) {
+							if ($this->getConfiguration($configKey) == '1') {
+								$prefix = 'syno_' . $volume;
+								$readGroups[$formatName] = [$synoRead[$volume] ?? false, [$prefix, $prefix . '_total', $prefix . '_used', $prefix . '_free', $prefix . '_used_percent', $prefix . '_free_percent']];
+							}
+						}
+					}
+					if ($isAsusWRT) {
+						$readGroups['AsusWRT Firmware'] = [(string) $asus_fw_check_value !== '', ['asus_fw_check']];
+						$readGroups['AsusWRT Clients'] = [$asusClientsResult !== null, ['asus_clients', 'asus_clients_total', 'asus_clients_wifi24', 'asus_clients_wifi5', 'asus_clients_wired']];
+						$readGroups['AsusWRT WiFi 2.4GHz'] = [(string) $asus_wifi2g_temp_value !== '', ['asus_wifi2g_temp']];
+						$readGroups['AsusWRT WiFi 5GHz'] = [(string) $asus_wifi5g_temp_value !== '', ['asus_wifi5g_temp']];
+						$readGroups['AsusWRT WAN IP'] = [(string) $asus_wan0_ip_value !== '', ['asus_wan0_ip']];
+					}
+					$this->publishOnlyRead($dataresult, $dataresult_stats, $readGroups, $equipement);
+
+					// Pas de swap (total 0) : un pourcentage n'a pas de sens, il n'est pas publié
+					if (isset($dataresult['swap_total']) && $dataresult['swap_total'] == 0) {
+						unset($dataresult['swap_free_percent'], $dataresult['swap_used_percent'], $dataresult_stats['swap_free_percent']);
+						log::add('Monitoring', 'debug', '[' . $equipement . '][VALUES] Swap: no swap, percentages not published');
 					}
 
 					// TODO: Évaluer la migration vers checkAndUpdateCmd() ici.
@@ -4189,7 +3027,7 @@ class Monitoring extends eqLogic {
 					}
 
 					// getStats pour les commandes
-					$tendanceLog = array();
+					$tendanceLog = [];
 					foreach ($dataresult_stats as $cmd_name => $precision) {
 						$cmd = $this->getCmd(null, $cmd_name);
 						if (is_object($cmd)) {
@@ -4200,7 +3038,7 @@ class Monitoring extends eqLogic {
 						}
 					}
 					if (!empty($tendanceLog)) {
-						log::add('Monitoring', 'debug', '[' . $equipement . '][getStats] Tendance :: ' . implode(' | ', $tendanceLog));
+						log::add('Monitoring', 'debug', '[' . $equipement . '][getStats] Trend :: ' . implode(' | ', $tendanceLog));
 					}
 
 				} elseif ($cnx_ssh == 'KO') {
@@ -4211,9 +3049,13 @@ class Monitoring extends eqLogic {
 
 			unset($dataresult, $dataresult_stats, $commands);
 
-		} catch (Exception $e) {
-			log::add('Monitoring', 'error', '[' . $equipement . '][getInformations] Exception (Line ' . $e->getLine() . ') :: '. $e->getMessage());
-			log::add('Monitoring', 'debug', '[' . $equipement . '][getInformations] Exception Trace :: '. json_encode($e->getTrace()));
+		} catch (\Throwable $e) {
+			log::add('Monitoring', 'error', '[' . $equipement . '][getInformations] Exception (Line ' . $e->getLine() . ') :: '. self::maskSecrets($e->getMessage()));
+			log::add('Monitoring', 'debug', '[' . $equipement . '][getInformations] Exception Trace :: '. self::maskSecrets((string) json_encode($e->getTrace())));
+		} finally {
+			if ($openHostId !== null) {
+				$this->closeSSH($openHostId);
+			}
 		}
 	}
 
@@ -4228,90 +3070,108 @@ class Monitoring extends eqLogic {
 			[$cnx_ssh, $hostId] = $this->connectSSH();
 				
 			if ($cnx_ssh == 'OK') {
-				switch ($paramaction) {
-					case "reboot":
-						if ($isSynology) {
-							$rebootcmd = "timeout 3 sudo -S /sbin/shutdown -r now 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-REBOOT] Lancement commande distante REBOOT');
-						} elseif ($isQNAP) {
-							$rebootcmd = "sudo -S /sbin/reboot 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-REBOOT] Lancement commande distante REBOOT');
-						} elseif ($isAsusWRT) {
-							// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
-							$rebootcmd = "reboot 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-REBOOT] Lancement commande distante REBOOT');
-						} else {
-							$rebootcmd = "timeout 3 sudo -S reboot 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-REBOOT] Lancement commande distante REBOOT');
-						}
-						$reboot = $this->execSSH($hostId, $rebootcmd, 'Reboot');
-						break;
-					case "poweroff":
-						if ($isSynology) {
-							$poweroffcmd = 'timeout 3 sudo -S /sbin/shutdown -h now 2>/dev/null';
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-POWEROFF] Lancement commande distante POWEROFF');
-						} elseif ($isQNAP) {
-							$poweroffcmd = "sudo -S /sbin/poweroff 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-POWEROFF] Lancement commande distante POWEROFF');
-						} elseif ($isAsusWRT) {
-							// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
-							// $poweroffcmd = "halt -p 2>/dev/null";
-							$poweroffcmd = "halt 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-POWEROFF] Lancement commande distante POWEROFF');
-						} else {
-							$poweroffcmd = "timeout 3 sudo -S poweroff 2>/dev/null";
-							log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-POWEROFF] Lancement commande distante POWEROFF');
-						}
-						$poweroff = $this->execSSH($hostId, $poweroffcmd, 'PowerOff');
-						break;
-				}
-				
-				// Fermeture explicite de la connexion SSH
-				if (class_exists('sshmanager') && method_exists('sshmanager', 'closeConnection')) {
-					try {
-						sshmanager::closeConnection($hostId);
-						log::add('Monitoring', 'debug', '['. $equipement .'][SSH-CNX] Connexion SSH fermée');
-					} catch (Exception $e) {
-						log::add('Monitoring', 'warning', '['. $equipement .'][SSH-CNX] Erreur lors de la fermeture :: ' . $e->getMessage());
+				try {
+					switch ($paramaction) {
+						case "reboot":
+							if ($isSynology) {
+								$rebootcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -r now";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-REBOOT] Sending remote REBOOT command');
+							} elseif ($isQNAP) {
+								$rebootcmd = "sudo -S -p '' /sbin/reboot";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-REBOOT] Sending remote REBOOT command');
+							} elseif ($isAsusWRT) {
+								// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
+								$rebootcmd = "reboot";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-REBOOT] Sending remote REBOOT command');
+							} else {
+								$rebootcmd = "timeout 3 sudo -S -p '' reboot";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-REBOOT] Sending remote REBOOT command');
+							}
+							$reboot = $this->execSSH($hostId, $rebootcmd, 'Reboot');
+							break;
+						case "poweroff":
+							if ($isSynology) {
+								$poweroffcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -h now";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][SYNO-POWEROFF] Sending remote POWEROFF command');
+							} elseif ($isQNAP) {
+								$poweroffcmd = "sudo -S -p '' /sbin/poweroff";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][QNAP-POWEROFF] Sending remote POWEROFF command');
+							} elseif ($isAsusWRT) {
+								// On part du principe que l'utilisateur se connecte avec le seul compte 'admin'
+								$poweroffcmd = "halt";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][ASUSWRT-POWEROFF] Sending remote POWEROFF command');
+							} else {
+								$poweroffcmd = "timeout 3 sudo -S -p '' poweroff";
+								log::add('Monitoring', 'info', '['. $equipement .'][SSH][LINUX-POWEROFF] Sending remote POWEROFF command');
+							}
+							$poweroff = $this->execSSH($hostId, $poweroffcmd, 'PowerOff');
+							break;
 					}
+				} finally {
+					$this->closeSSH($hostId);
 				}
-
 			} else {
-				log::add('Monitoring', 'error', '['. $equipement .'][SSH] Reboot/Shutdown :: Connection SSH KO');
+				log::add('Monitoring', 'error', '['. $equipement .'][SSH] Reboot/Shutdown :: SSH connection KO');
 			}
 		} elseif ($this->getConfiguration('localoudistant') == 'local' && $this->getIsEnable()) {
 			switch ($paramaction) {
 				case "reboot":
 					if ($isSynology) {
-						$rebootcmd = "timeout 3 sudo -S /sbin/shutdown -r now 2>/dev/null";
-						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-REBOOT] Lancement commande locale REBOOT');
+						$rebootcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -r now";
+						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-REBOOT] Running local REBOOT command');
 					} else {
-						// $rebootcmd = "timeout 3 sudo -S shutdown -r now 2>/dev/null";
-						$rebootcmd = "timeout 3 sudo -S reboot 2>/dev/null";
-						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-REBOOT] Lancement commande locale REBOOT');
+						$rebootcmd = "timeout 3 sudo -S -p '' reboot";
+						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-REBOOT] Running local REBOOT command');
 					}
 					$reboot = $this->execSRV($rebootcmd, 'Reboot');
 					break;
 				case "poweroff":
 					if ($isSynology) {
-						// $poweroffcmd = 'sudo /sbin/shutdown -P now >/dev/null & /sbin/shutdown -P now >/dev/null';
-						$poweroffcmd = 'timeout 3 sudo -S /sbin/shutdown -h now 2>/dev/null';
-						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-POWEROFF] Lancement commande locale POWEROFF');
+						$poweroffcmd = "timeout 3 sudo -S -p '' /sbin/shutdown -h now";
+						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][SYNO-POWEROFF] Running local POWEROFF command');
 					} else {
-						// $poweroffcmd = 'timeout 3 sudo -S shutdown -h now 2>/dev/null';
-						$poweroffcmd = "timeout 3 sudo -S poweroff 2>/dev/null";
-						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-POWEROFF] Lancement commande locale POWEROFF');
+						$poweroffcmd = "timeout 3 sudo -S -p '' poweroff";
+						log::add('Monitoring', 'info', '['. $equipement .'][LOCAL][LINUX-POWEROFF] Running local POWEROFF command');
 					}
 					$poweroff = $this->execSRV($poweroffcmd, 'PowerOff');
 					break;
 			}
 		}
 	}
+
+	/**
+	 * Masque les secrets d'un texte avant de l'écrire dans le log ou dans un message : identifiants d'une URL, jeton
+	 * « Bearer », valeur d'une clé sensible (clé API, token, mot de passe).
+	 */
+	public static function maskSecrets(string $_text): string {
+		$text = preg_replace(
+			[
+				// Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des mots-clés)
+				'~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
+				'~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\':\\\\]+@~i',
+				'/(\bbearer\s+)[^\s"\']+/i',
+			],
+			['$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT'],
+			$_text
+		);
+		if ($text === null) {
+			return '[content masked: filtering failed]';
+		}
+		// Clé API, token et mot de passe : une valeur entre guillemets est masquée jusqu'au guillemet fermant (espaces et
+		// ponctuation compris), une valeur sans guillemets jusqu'au premier séparateur. « => » n'est pas un « = » et
+		// « [clé:…] » n'est pas « clé: » (code, affichage de tableau)
+		return preg_replace_callback(
+			'/(?<!\[)(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd)\b["\']?\s*(?::|=(?!>))\s*)("(?:[^"\\\\]|\\\\.)+"|\'(?:[^\'\\\\]|\\\\.)+\'|[^"\'&\s,}]+)/i',
+			fn(array $m) => $m[1] . (in_array($m[2][0], ['"', "'"], true) ? $m[2][0] . 'sEcReT' . $m[2][0] : 'sEcReT'),
+			$text
+		) ?? '[content masked: filtering failed]';
+	}
 }
 
 class MonitoringCmd extends cmd {
 	/* * *************************Attributs****************************** */
-	public static $_widgetPossibility = array('custom' => false);
+	/** @var array<string, bool> options de widget lues par le Core */
+	public static $_widgetPossibility = ['custom' => false];
 
 	/* * *********************Méthode d'instance************************* */
 
@@ -4335,12 +3195,12 @@ class MonitoringCmd extends cmd {
 					$eqLogic->getCaseAction($paramaction);
 					break;
 				case "cron_on":
-					log::add('Monitoring', 'debug', '['. $eqLogic->getName() .'][CRON] Execution Commande :: ' . $paramaction);
+					log::add('Monitoring', 'debug', '['. $eqLogic->getName() .'][CRON] Running command :: ' . $paramaction);
 					$eqLogic->checkAndUpdateCmd('cron_status', 1);
 					$eqLogic->refreshWidget();
 					break;
 				case "cron_off":
-					log::add('Monitoring', 'debug', '['. $eqLogic->getName() .'][CRON] Execution Commande :: ' . $paramaction);
+					log::add('Monitoring', 'debug', '['. $eqLogic->getName() .'][CRON] Running command :: ' . $paramaction);
 					$eqLogic->checkAndUpdateCmd('cron_status', 0);
 					$eqLogic->refreshWidget();
 					break;

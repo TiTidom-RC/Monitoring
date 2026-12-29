@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php-version: ['7.4', '8.2', '8.4']
+        php-version: ['8.2', '8.4']
 
     steps:
       - uses: actions/checkout@v7
@@ -46,4 +46,4 @@ jobs:
         run: |
           PHPSTAN_VERSION=$(echo "${{ matrix.php-version }}" | awk -F. '{printf "%d%02d00", $1, $2}')
           printf 'includes:\n  - phpstan.neon.dist\nparameters:\n  phpVersion: %s\n  scanDirectories:\n    - /tmp/jeedom-core/core/class\n    - /tmp/jeedom-core/core/php\n    - /tmp/jeedom-core/core/repo\n    - /tmp/sshmanager/core/class\n' "$PHPSTAN_VERSION" > phpstan.neon
-          phpstan analyse --level 0 --no-progress core/ desktop/ plugin_info/
+          phpstan analyse --no-progress core/ desktop/ plugin_info/

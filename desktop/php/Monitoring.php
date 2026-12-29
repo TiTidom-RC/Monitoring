@@ -6,21 +6,8 @@ if (!isConnect('admin')) {
 $plugin = plugin::byId('Monitoring');
 sendVarToJS('eqType', $plugin->getId());
 $eqLogics = eqLogic::byType($plugin->getId());
-
-if (version_compare(jeedom::version(), '4.4', '<')) {
-    $updateMon = update::byLogicalId('Monitoring');
-    if (is_object($updateMon)) {
-        $_doNotUpdate = $updateMon->getConfiguration('doNotUpdate', 0);
-        if ($_doNotUpdate == 0) {
-            event::add('jeedom::alert', array(
-                'level' => 'danger',
-                'title' => __('[Plugin :: Monitoring] Attention - Version Jeedom !', __FILE__),
-                'message' => __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4".<br />Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités.<br /><br />En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__),
-            ));
-            log::add('Monitoring', 'warning', __('[ATTENTION] La prochaine version du plugin Monitoring ne supportera plus les versions de Jeedom < "4.4". Veuillez mettre à jour Jeedom pour bénéficier des dernières fonctionnalités. En attendant, il est conseillé de bloquer les mises à jour du plugin Monitoring.', __FILE__));
-        }
-    }
-}
+// SSH Manager 2.0 manquant : pas de choix d'hôte (équipements distants), encart vers la configuration du plugin
+$sshManagerMissing = Monitoring::sshManagerMissing();
 
 ?>
 
@@ -206,7 +193,7 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
                                             <sup><i class="fas fa-question-circle tooltips" title="{{Durée maximale (en secondes) avant expiration d'une commande exécutée en local (par défaut : 30s)}}"></i></sup>
                                         </label>
                                         <div class="col-md-6">
-                                            <input class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="timeoutsrv" type="text" placeholder="{{Saisir le timeout SRV}}" />
+                                            <input class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="timeoutsrv" type="number" min="0" step="1" placeholder="{{Saisir le timeout SRV}}" />
                                         </div>
                                     </div>
                                 </div>
@@ -219,6 +206,19 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
                                     </div>
                                 </div>
                                 <div class="distant" style="display:none;">
+                                    <?php if ($sshManagerMissing !== null) { ?>
+                                    <!-- Liste des hôtes absente : à la sauvegarde de l'équipement, l'hôte déjà enregistré n'est pas envoyé, donc pas effacé -->
+                                    <div class="form-group">
+                                        <label class="col-sm-4 control-label">{{SSH Manager}}</label>
+                                        <div class="col-sm-6">
+                                            <div class="alert alert-warning sshmMissing" style="margin-bottom:0;">
+                                                <i class="fas fa-exclamation-triangle"></i> {{Le plugin SSH Manager (version 2.0 minimum) est nécessaire pour les équipements distants. Installez-le, mettez-le à jour ou activez-le depuis la configuration du plugin :}}
+                                                <!-- Bouton standard de Jeedom : configuration du plugin dans sa fenêtre (core/js/plugin.template.js) -->
+                                                <a class="btn btn-primary btn-xs eqLogicAction" data-action="gotoPluginConf" style="margin-left:5px;"><i class="fas fa-wrench"></i> {{Configuration}}</a>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <?php } else { ?>
                                     <div class="form-group">
                                         <label class="col-sm-4 control-label help" data-help="{{Choisir un hôte dans la liste ou créez en un nouveau}}">{{Hôte SSH}}</label>
                                         <div class="col-sm-3">
@@ -236,6 +236,7 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
                                             </div>
                                         </div>
                                     </div>
+                                    <?php } ?>
                                 </div>
                             </fieldset>
                         </form>
@@ -295,19 +296,6 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
                                             <span style="font-size: 85%;">({{A cocher si vous avez un disque eSATA}})</span>
                                         </div>
                                     </div>
-                                    <div class="form-group">
-                                        <label class="col-md-2 control-label" >{{Temp (Alt)}}</label>
-                                        <div class="col-md-8">
-                                            <input type="checkbox" class="eqLogicAttr" data-l1key="configuration"  data-l2key="syno_use_temp_path" />
-                                            <span style="font-size: 85%;">({{A cocher pour spécifier la commande de récupération de température}})</span>
-                                        </div>
-                                    </div>
-                                    <div class="form-group syno_conf_temppath" style="display:none;">
-                                        <label class="col-md-2 control-label" >{{Commande Temp}}</label>
-                                        <div class="col-md-6">
-                                            <input class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="syno_temp_path" type="text" placeholder="timeout 3 cat /sys/devices/platform/coretemp.0/temp2_input" />
-                                        </div>
-                                    </div>
                                 </div>
                                 <div class="form-group">
                                     <label class="col-md-2 control-label" >{{QNAP}}</label>
@@ -339,7 +327,7 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
                                 </div>
 					        </fieldset>
                             <fieldset>
-                                <legend>{{Linux / Proxmox}} :</legend>
+                                <legend>{{Options avancées}} :</legend>
                                 <div class="form-group">
                                     <label class="col-md-2 control-label" >{{Temp (Alt)}}</label>
                                     <div class="col-md-8">
@@ -436,11 +424,10 @@ if (version_compare(jeedom::version(), '4.4', '<')) {
 </div><!-- /.row row-overflow -->
 
 <!-- Inclusion du fichier javascript du plugin SSHManager (Helper) -->
-<?php 
-    if (class_exists('sshmanager')) {
-        include_file('desktop', 'sshmanager.helper', 'js', 'sshmanager'); 
-    } else {
-        log::add('Monitoring', 'error', __('[PLUGIN] Impossible de charger le fichier sshmanager.helper.js (Vérifiez les dépendances)', __FILE__));
+<?php
+    // Sans SSH Manager 2.0, l'encart du bloc « distant » remplace la liste des hôtes : rien à charger
+    if ($sshManagerMissing === null) {
+        include_file('desktop', 'sshmanager.helper', 'js', 'sshmanager');
     }
 ?>
 <!-- Inclusion du fichier javascript du plugin (dossier, nom_du_fichier, extension_du_fichier, id_du_plugin) -->
