@@ -28,7 +28,7 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 
 ## Workflow Git
 
-- **Commits** : faits exclusivement par l'utilisateur via GitHub Desktop. Ne jamais commiter, pousser ni ouvrir de PR soi-même. En fin de tâche, lister les fichiers modifiés. Quand c'est utile pour garder des commits propres et séparés (par exemple avant d'enchaîner sur une autre tâche), signaler que c'est le bon moment pour committer, en précisant le périmètre du commit.
+- **Commits** : faits exclusivement par l'utilisateur via GitHub Desktop. Ne jamais commiter, pousser ni fusionner soi-même. Une PR se crée (`gh pr create`) seulement à la demande de l'utilisateur, qui la relit et la fusionne : titre `vX.Y.Z` pour un plugin, description courte en français, sans mention d'IA ni donnée privée (nom de machine, adresse). En fin de tâche, lister les fichiers modifiés. Quand c'est utile pour garder des commits propres et séparés (par exemple avant d'enchaîner sur une autre tâche), signaler que c'est le bon moment pour committer, en précisant le périmètre du commit.
 - Branches : `dev` → PR vers `beta` → stable. La CI tourne sur les PR vers `beta`. La refonte 4.0.0 se fait sur la branche `v4`, fusionnée dans `dev` à sa sortie.
 - `core/i18n/*.json` est généré par le workflow `translations.yml` : ne jamais l'éditer à la main.
 
@@ -56,7 +56,7 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 
 ## Secrets dans les logs
 
-- Les logs sont partagés pour le support : `Monitoring::maskSecrets()` masque les identifiants d'une URL, les jetons `Bearer` et la valeur des clés sensibles (clé API, token, mot de passe). Tout message d'exception écrit dans le log ou dans un message passe par elle, ainsi que les commandes exécutées et leurs résultats (`execSRV`, `execSSH`). Une nouvelle donnée sensible s'ajoute à ses règles, avec un cas dans `tests/Unit/MaskSecretsTest.php`.
+- Les logs sont partagés pour le support : `Monitoring::maskSecrets()` masque les identifiants d'une URL, les jetons `Bearer` et la valeur des clés sensibles (clé API, token, mot de passe). Tout message d'exception écrit dans le log ou dans un message passe par elle, ainsi que les commandes exécutées et leurs résultats (`execSRV`, `execSSH`). Une nouvelle donnée sensible s'ajoute à ses règles, avec un cas dans `tests/Unit/MaskSecretsTest.php`. Règle commune à plusieurs plugins, avec ses cas (`mask_secrets_common.json`) : une évolution se fait partout (`../Documentation/_docs/secret-masking-plan.md`).
 - En mode distant, une commande personnalisée utilise les mots-clés de l'hôte (`#password#`, `#username#`, `#host#`, `#port#`) : la commande journalisée garde le mot-clé, SSH Manager le remplace à l'envoi.
 
 ## Langue des messages
