@@ -3141,29 +3141,44 @@ class Monitoring extends eqLogic {
 
 	/**
 	 * Masque les secrets d'un texte avant de l'écrire dans le log ou dans un message : identifiants d'une URL, jeton
-	 * « Bearer », valeur d'une clé sensible (clé API, token, mot de passe).
+	 * « Bearer », valeur d'une clé sensible (clé API, token, mot de passe), selon la forme dans laquelle elle est écrite.
 	 */
 	public static function maskSecrets(string $_text): string {
-		$text = preg_replace(
-			[
-				// Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des mots-clés)
-				'~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
-				'~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\':\\\\]+@~i',
-				'/(\bbearer\s+)[^\s"\']+/i',
-			],
-			['$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT'],
-			$_text
-		);
-		if ($text === null) {
-			return '[content masked: filtering failed]';
+		static $patterns = null;
+		if ($patterns === null) {
+			// Noms secrets, seuls ou en fin de nom composé : password, mqtt_password, accessToken, mqttPass…
+			$names = '\w*(?:(?:api|private|secret|access)[_-]?key|token|secret|password|passwd|passphrase|pwd|code_?verifier)|(?:\w*(?:_|(?-i:[a-z](?=P))))?pass';
+			$name = '\b(?:' . $names . ')';
+			// Les plus courants, noms entiers : pour les écritures avec espaces (« password : abc »), où rien ne distingue un mot de passe d'une phrase
+			$commonName = '(?<!\[)\b(?:(?:access_?|refresh_?|mcp_?)?token|api[_-]?key|client_?secret|code_?verifier|password|passwd|passphrase|pass|pwd)';
+			$notSecret = '(?!(?:null|true|false|none)(?:[\s&,;)\]}"\'\\\\]|$))';
+			// Valeur sans guillemets, jusqu'à un séparateur ou un guillemet échappé ou non ; une suite de \ est lue d'un bloc (temps linéaire)
+			$value = '(?:[^\s&,}\\\\"\']|\\\\+(?![\\\\"\']))++';
+			// Début d'une URL, ancré en début de mot : sans cela, temps quadratique sur un long texte à points
+			$scheme = '(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:(?:\\\\?/){2}';
+			$patterns = [
+				// Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des noms, « token:… » pouvant être un identifiant)
+				'~(' . $scheme . ')[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
+				'~(' . $scheme . ')[^\s/?#"\':\\\\]+@~i',
+				'/(\bbearer\s+)' . $value . '/i',
+				// Argument d'une ligne de commande
+				'/(--apikey\s+\\\\*["\']?)' . $value . '/',
+				// Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
+				// contenu dans un autre. \2 : échappement du guillemet ouvrant ; un \ ou un guillemet de la valeur s'écrit alors \2\2\ suivi de ce
+				// caractère. Lue jusqu'au guillemet fermant, ou jusqu'à la fin d'un texte coupé
+				'/(' . $name . '#?\\\\*["\']?\s*[:=]\s*(\\\\*)(["\']))(?=\S)(?:\2\2\\\\[\\\\"\']|(?!\2\3).)++/is',
+				// Nombre : "token":123, remplacé par une chaîne ; ni 0 ni 1 (oui ou non), ni une quantité ("maxToken":4096)
+				'/(\b(?!(?:max|min|nb)(?-i:[_A-Z]))(?:' . $names . ')#?(\\\\*["\'])\s*:\s*)' . $notSecret . '(?![01](?![\w.+-]))[\w.+-]+/i',
+				// Valeur collée, sans guillemets : pwd=abc, token: abc
+				'/(' . $name . '(?:=|:\s+))' . $notSecret . $value . '/i',
+				// Autres écritures sans guillemets : password:abc, password : abc, password = abc ; ni « a::token::b », ni « == », ni du code ($x)
+				'/(' . $commonName . '(?:\s*:(?!:)\s*|\s*=(?![=>])\s*))(?!\$)' . $notSecret . $value . '/i',
+			];
 		}
-		// Clé API, token et mot de passe : une valeur entre guillemets est masquée jusqu'au guillemet fermant (espaces et
-		// ponctuation compris), une valeur sans guillemets jusqu'au premier séparateur. « => » n'est pas un « = » et
-		// « [clé:…] » n'est pas « clé: » (code, affichage de tableau)
-		return preg_replace_callback(
-			'/(?<!\[)(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd)\b["\']?\s*(?::|=(?!>))\s*)("(?:[^"\\\\]|\\\\.)+"|\'(?:[^\'\\\\]|\\\\.)+\'|[^"\'&\s,}]+)/i',
-			fn(array $m) => $m[1] . (in_array($m[2][0], ['"', "'"], true) ? $m[2][0] . 'sEcReT' . $m[2][0] : 'sEcReT'),
-			$text
+		return preg_replace(
+			$patterns,
+			['$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT', '$1sEcReT', '$1sEcReT', '$1$2sEcReT$2', '$1sEcReT', '$1sEcReT'],
+			$_text
 		) ?? '[content masked: filtering failed]';
 	}
 }

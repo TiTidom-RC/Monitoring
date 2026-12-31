@@ -56,7 +56,7 @@ Plugin Jeedom **Monitoring** : surveillance d'un système (Linux, Synology, QNAP
 
 ## Secrets dans les logs
 
-- Les logs sont partagés pour le support : `Monitoring::maskSecrets()` masque les identifiants d'une URL, les jetons `Bearer` et la valeur des clés sensibles (clé API, token, mot de passe). Tout message d'exception écrit dans le log ou dans un message passe par elle, ainsi que les commandes exécutées et leurs résultats (`execSRV`, `execSSH`). Une nouvelle donnée sensible s'ajoute à ses règles, avec un cas dans `tests/Unit/MaskSecretsTest.php`.
+- Les logs sont partagés pour le support : `Monitoring::maskSecrets()` masque les identifiants d'une URL, les jetons `Bearer` et la valeur des clés sensibles (clé API, token, mot de passe). Tout message d'exception écrit dans le log ou dans un message passe par elle, ainsi que les commandes exécutées et leurs résultats (`execSRV`, `execSSH`). Une nouvelle donnée sensible s'ajoute à ses règles, avec un cas dans `tests/Unit/MaskSecretsTest.php`. Règle commune à plusieurs plugins, avec ses cas (`mask_secrets_common.json`) : une évolution se fait partout (`../Documentation/_docs/secret-masking-plan.md`).
 - En mode distant, une commande personnalisée utilise les mots-clés de l'hôte (`#password#`, `#username#`, `#host#`, `#port#`) : la commande journalisée garde le mot-clé, SSH Manager le remplace à l'envoi.
 
 ## Langue des messages
