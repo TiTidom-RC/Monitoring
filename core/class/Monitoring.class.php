@@ -2059,7 +2059,7 @@ class Monitoring extends eqLogic {
 			$errorOutput = trim((string) stream_get_contents($errorFile));
 			fclose($errorFile);
 
-			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd)));
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . str_replace("\r\n", "\\r\\n", self::maskSecrets($cmd)));
 			if ($timeout > 0 && ($returnCode === 124 || $returnCode === 137)) {
 				log::add('Monitoring', 'warning', $prefix . ' :: timeout of ' . $timeout . ' s exceeded, command stopped');
 			} else {
@@ -2072,7 +2072,7 @@ class Monitoring extends eqLogic {
 				}
 			}
 			if ($errorOutput !== '') {
-				log::add('Monitoring', 'debug', $prefix . ' Stderr :: ' . self::maskSecrets(str_replace(["\r\n", "\n"], '\\n', $errorOutput)));
+				log::add('Monitoring', 'debug', $prefix . ' Stderr :: ' . str_replace(["\r\n", "\n"], '\\n', self::maskSecrets($errorOutput)));
 			}
 
 			// Temporisation entre les commandes pour éviter la surcharge CPU
@@ -2081,7 +2081,7 @@ class Monitoring extends eqLogic {
 			}
 		} catch (\Throwable $e) {
 			$result = '';
-			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd)));
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . str_replace("\r\n", "\\r\\n", self::maskSecrets($cmd)));
 			log::add('Monitoring', 'error', $prefix . ' Exception :: ' . self::maskSecrets($e->getMessage()));
 		}
 		return $result;
@@ -2099,10 +2099,10 @@ class Monitoring extends eqLogic {
 				$cmdResult_ssh = trim($result->output);
 			}
 			if ($result->errorOutput !== '') {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Stderr :: ' . self::maskSecrets(str_replace(["\r\n", "\n"], '\\n', trim($result->errorOutput))));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Stderr :: ' . str_replace(["\r\n", "\n"], '\\n', self::maskSecrets(trim($result->errorOutput))));
 			}
 			if ($cmdResult_ssh !== '') {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd_ssh)));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", self::maskSecrets($cmd_ssh)));
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Result :: ' . self::maskSecrets($cmdResult_ssh));
 			}
 
@@ -2113,7 +2113,7 @@ class Monitoring extends eqLogic {
 
 		} catch (Exception $e) {
 			$cmdResult_ssh = '';
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd_ssh)));
+			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", self::maskSecrets($cmd_ssh)));
 			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Cmd Exception :: ' . self::maskSecrets($e->getMessage()));
 		}
 		return $cmdResult_ssh;
