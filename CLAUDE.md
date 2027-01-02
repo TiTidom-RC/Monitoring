@@ -1,7 +1,5 @@
 # CLAUDE.md
 
-> Pendant de `.github/copilot-instructions.md` (instructions Copilot) : toute règle commune ajoutée ou modifiée ici est à reporter là-bas, et inversement.
->
 > **Où reprendre** (versions, chantier en cours, suites ; fait foi sur toute note locale) : `../Documentation/_docs/Monitoring/resume-notes.md`, à lire en début de session et à mettre à jour à chaque étape.
 
 ## Contexte
@@ -84,3 +82,4 @@ Une même information a donc deux textes, un par lecteur : `invalidTimeout()` do
 
 - Changelog stable : `../Documentation/fr_FR/Monitoring/changelog.md` ; beta : `../Documentation/fr_FR/Monitoring/beta/changelog.md` ; doc : `../Documentation/fr_FR/Monitoring/index.md`.
 - Format et ton : voir `../Documentation/CLAUDE.md`. Commits séparés de ceux de ce repo.
+- Annonces sur le forum (structure, style, format des liens vers le changelog) : lire `../Documentation/_docs/forum-announcements.md` avant de rédiger.
