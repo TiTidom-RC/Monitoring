@@ -40,6 +40,9 @@ class Monitoring extends eqLogic {
 	 */
 	private const RELEASE_COMMAND = "awk -F'=' '/%s/ { gsub(/\"/, \"\", $2); print $2; exit }' /etc/*-release";
 
+	/** Processeurs reconnus (valeur de lscpu ou de uname -m) : clés d'architecture de getCommands() */
+	private const PROCESSORS = ['x86_64', 'aarch64', 'armv6l', 'armv7l', 'mips64', 'i686', 'i386'];
+
 	/** Canaux publiés de SSH Manager, par source de mise à jour : canaux du Market, branches GitHub */
 	private const SSHMANAGER_CHANNELS = ['market' => ['stable', 'beta'], 'github' => ['master', 'beta']];
 
@@ -1429,7 +1432,7 @@ class Monitoring extends eqLogic {
 		$foundARMv = false;
 		if (!empty($ARMv)) {
 			// check if $ARMv is x86_64 or i686 or i386
-			if (in_array($ARMv, ['x86_64', 'aarch64', 'armv6l', 'armv7l', 'mips64', 'i686', 'i386'])) {
+			if (in_array($ARMv, self::PROCESSORS)) {
 				$foundARMv = true;
 				$archKey = $ARMv;
 				$archKeyType = 'ARMv';
@@ -1489,7 +1492,7 @@ class Monitoring extends eqLogic {
 
 			if (!empty($ARMv)) {
 				// check if $ARMv is x86_64 or i686 or i386
-				if (in_array($ARMv, ['x86_64', 'aarch64', 'armv6l', 'armv7l', 'mips64', 'i686', 'i386'])) {
+				if (in_array($ARMv, self::PROCESSORS)) {
 					$foundARMv = true;
 					$archKey = $ARMv;
 					$archKeyType = 'ARMv';
@@ -1530,6 +1533,16 @@ class Monitoring extends eqLogic {
 				foreach ($distriValues as $distriValue) {
 					if (stripos($distri_name_value, $distriValue) !== false) {
 						$foundDistri = true;
+						if ($distriValue === 'Alpine' && !$foundARMv) {
+							// lscpu est un paquet optionnel d'Alpine : uname -m donne la même valeur
+							$uname_arch = $this->execSSH($hostId, "uname -m", 'ARMvUname');
+							if (in_array($uname_arch, self::PROCESSORS)) {
+								$foundARMv = true;
+								$ARMv = $uname_arch;
+								$archKey = $uname_arch;
+								$archKeyType = 'ARMv (uname)';
+							}
+						}
 						if ($foundARMv) {
 							$archSubKey = $distriValue;
 							$archKeyType .= ' + DistriName';
@@ -1735,7 +1748,10 @@ class Monitoring extends eqLogic {
 				'cpu_temp' => [				
 					1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp"] // OK RPi2 : zone du processeur (cpu-thermal)
 				],
-				'hdd' => sprintf($hdd_command, '/$')
+				'hdd' => [
+					1 => ['cmd', sprintf($hdd_command, '/$')],
+					2 => ['cmd', sprintf($hdd_command_alt, '/$')]
+				],
 			],
 			'x86_64' => [ // ARMv
 				'distri_bits' => ['cmd', $distri_bits_command],
@@ -2059,7 +2075,7 @@ class Monitoring extends eqLogic {
 			$errorOutput = trim((string) stream_get_contents($errorFile));
 			fclose($errorFile);
 
-			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd)));
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . str_replace("\r\n", "\\r\\n", self::maskSecrets($cmd)));
 			if ($timeout > 0 && ($returnCode === 124 || $returnCode === 137)) {
 				log::add('Monitoring', 'warning', $prefix . ' :: timeout of ' . $timeout . ' s exceeded, command stopped');
 			} else {
@@ -2072,7 +2088,7 @@ class Monitoring extends eqLogic {
 				}
 			}
 			if ($errorOutput !== '') {
-				log::add('Monitoring', 'debug', $prefix . ' Stderr :: ' . self::maskSecrets(str_replace(["\r\n", "\n"], '\\n', $errorOutput)));
+				log::add('Monitoring', 'debug', $prefix . ' Stderr :: ' . str_replace(["\r\n", "\n"], '\\n', self::maskSecrets($errorOutput)));
 			}
 
 			// Temporisation entre les commandes pour éviter la surcharge CPU
@@ -2081,7 +2097,7 @@ class Monitoring extends eqLogic {
 			}
 		} catch (\Throwable $e) {
 			$result = '';
-			log::add('Monitoring', 'debug', $prefix . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd)));
+			log::add('Monitoring', 'debug', $prefix . ' :: ' . str_replace("\r\n", "\\r\\n", self::maskSecrets($cmd)));
 			log::add('Monitoring', 'error', $prefix . ' Exception :: ' . self::maskSecrets($e->getMessage()));
 		}
 		return $result;
@@ -2099,10 +2115,10 @@ class Monitoring extends eqLogic {
 				$cmdResult_ssh = trim($result->output);
 			}
 			if ($result->errorOutput !== '') {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Stderr :: ' . self::maskSecrets(str_replace(["\r\n", "\n"], '\\n', trim($result->errorOutput))));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Stderr :: ' . str_replace(["\r\n", "\n"], '\\n', self::maskSecrets(trim($result->errorOutput))));
 			}
 			if ($cmdResult_ssh !== '') {
-				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd_ssh)));
+				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", self::maskSecrets($cmd_ssh)));
 				log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Result :: ' . self::maskSecrets($cmdResult_ssh));
 			}
 
@@ -2113,7 +2129,7 @@ class Monitoring extends eqLogic {
 
 		} catch (Exception $e) {
 			$cmdResult_ssh = '';
-			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . self::maskSecrets(str_replace("\r\n", "\\r\\n", $cmd_ssh)));
+			log::add('Monitoring', 'debug', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' :: ' . str_replace("\r\n", "\\r\\n", self::maskSecrets($cmd_ssh)));
 			log::add('Monitoring', 'error', '['. $this->getName() .'][SSH-EXEC] ' . $cmdName_ssh . ' Cmd Exception :: ' . self::maskSecrets($e->getMessage()));
 		}
 		return $cmdResult_ssh;
@@ -3141,29 +3157,44 @@ class Monitoring extends eqLogic {
 
 	/**
 	 * Masque les secrets d'un texte avant de l'écrire dans le log ou dans un message : identifiants d'une URL, jeton
-	 * « Bearer », valeur d'une clé sensible (clé API, token, mot de passe).
+	 * « Bearer », valeur d'une clé sensible (clé API, token, mot de passe), selon la forme dans laquelle elle est écrite.
 	 */
 	public static function maskSecrets(string $_text): string {
-		$text = preg_replace(
-			[
-				// Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des mots-clés)
-				'~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
-				'~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\':\\\\]+@~i',
-				'/(\bbearer\s+)[^\s"\']+/i',
-			],
-			['$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT'],
-			$_text
-		);
-		if ($text === null) {
-			return '[content masked: filtering failed]';
+		static $patterns = null;
+		if ($patterns === null) {
+			// Noms secrets, seuls ou en fin de nom composé : password, mqtt_password, accessToken, mqttPass…
+			$names = '\w*(?:(?:api|private|secret|access)[_-]?key|token|secret|password|passwd|passphrase|pwd|code_?verifier)|(?:\w*(?:_|(?-i:[a-z](?=P))))?pass';
+			$name = '\b(?:' . $names . ')';
+			// Les plus courants, noms entiers : pour les écritures avec espaces (« password : abc »), où rien ne distingue un mot de passe d'une phrase
+			$commonName = '(?<!\[)\b(?:(?:access_?|refresh_?|mcp_?)?token|api[_-]?key|client_?secret|code_?verifier|password|passwd|passphrase|pass|pwd)';
+			$notSecret = '(?!(?:null|true|false|none)(?:[\s&,;)\]}"\'\\\\]|$))';
+			// Valeur sans guillemets, jusqu'à un séparateur ou un guillemet échappé ou non ; une suite de \ est lue d'un bloc (temps linéaire)
+			$value = '(?:[^\s&,}\\\\"\']|\\\\+(?![\\\\"\']))++';
+			// Début d'une URL, ancré en début de mot : sans cela, temps quadratique sur un long texte à points
+			$scheme = '(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:(?:\\\\?/){2}';
+			$patterns = [
+				// Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des noms, « token:… » pouvant être un identifiant)
+				'~(' . $scheme . ')[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
+				'~(' . $scheme . ')[^\s/?#"\':\\\\]+@~i',
+				'/(\bbearer\s+)' . $value . '/i',
+				// Argument d'une ligne de commande
+				'/(--apikey\s+\\\\*["\']?)' . $value . '/',
+				// Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", 'password' => 'abc', {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
+				// contenu dans un autre. \2 : échappement du guillemet ouvrant ; un \ ou un guillemet de la valeur s'écrit alors \2\2\ suivi de ce
+				// caractère. Lue jusqu'au guillemet fermant, ou jusqu'à la fin d'un texte coupé
+				'/(' . $name . '#?\\\\*["\']?\s*(?::|=>?)\s*(\\\\*)(["\']))(?=\S)(?:\2\2\\\\[\\\\"\']|(?!\2\3).)++/is',
+				// Nombre : "token":123, remplacé par une chaîne ; ni 0 ni 1 (oui ou non), ni une quantité ("maxToken":4096)
+				'/(\b(?!(?:max|min|nb)(?-i:[_A-Z]))(?:' . $names . ')#?(\\\\*["\'])\s*:\s*)' . $notSecret . '(?![01](?![\w.+-]))[\w.+-]+/i',
+				// Valeur collée, sans guillemets : pwd=abc, token: abc
+				'/(' . $name . '(?:=|:\s+))' . $notSecret . $value . '/i',
+				// Autres écritures sans guillemets : password:abc, password : abc, password = abc ; ni « a::token::b », ni « == », ni du code ($x)
+				'/(' . $commonName . '(?:\s*:(?!:)\s*|\s*=(?![=>])\s*))(?!\$)' . $notSecret . $value . '/i',
+			];
 		}
-		// Clé API, token et mot de passe : une valeur entre guillemets est masquée jusqu'au guillemet fermant (espaces et
-		// ponctuation compris), une valeur sans guillemets jusqu'au premier séparateur. « => » n'est pas un « = » et
-		// « [clé:…] » n'est pas « clé: » (code, affichage de tableau)
-		return preg_replace_callback(
-			'/(?<!\[)(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd)\b["\']?\s*(?::|=(?!>))\s*)("(?:[^"\\\\]|\\\\.)+"|\'(?:[^\'\\\\]|\\\\.)+\'|[^"\'&\s,}]+)/i',
-			fn(array $m) => $m[1] . (in_array($m[2][0], ['"', "'"], true) ? $m[2][0] . 'sEcReT' . $m[2][0] : 'sEcReT'),
-			$text
+		return preg_replace(
+			$patterns,
+			['$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT', '$1sEcReT', '$1sEcReT', '$1$2sEcReT$2', '$1sEcReT', '$1sEcReT'],
+			$_text
 		) ?? '[content masked: filtering failed]';
 	}
 }

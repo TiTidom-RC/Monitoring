@@ -30,6 +30,14 @@ final class ExecSrvTest extends MonitoringTestCase {
         $this->assertSame(['[Jeedom][LOCAL-EXEC] Test Stderr :: oups'], $this->logMessagesContaining('Stderr', 'Monitoring', 'debug'));
     }
 
+    /** Mot de passe en début de ligne : masqué dans le log, inchangé dans la valeur rendue */
+    public function testSecretsOnAnyLineAreMaskedInTheLogOnly(): void {
+        $this->assertSame("a\npass=zq1", $this->jeedom()->execSRV("printf 'a\\npass=%s\\n' zq1; printf 'b\\npass=%s\\n' zq2 >&2", 'Test'));
+        $this->assertSame([], $this->logMessagesContaining('pass=zq', 'Monitoring'));
+        $this->assertNotEmpty($this->logMessagesContaining("a\npass=sEcReT", 'Monitoring', 'debug'));
+        $this->assertNotEmpty($this->logMessagesContaining('b\npass=sEcReT', 'Monitoring', 'debug'));
+    }
+
     public function testMissingSourceGivesEmptyValueAndItsReason(): void {
         // Source absente (capteur, fichier) : valeur vide, et la raison dans le log debug
         $this->assertSame('', $this->jeedom()->execSRV('cat /monitoring-test-absent/temp1_input | head -1', 'Test'));
