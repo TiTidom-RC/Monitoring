@@ -3163,10 +3163,10 @@ class Monitoring extends eqLogic {
 				'/(\bbearer\s+)' . $value . '/i',
 				// Argument d'une ligne de commande
 				'/(--apikey\s+\\\\*["\']?)' . $value . '/',
-				// Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
+				// Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", 'password' => 'abc', {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
 				// contenu dans un autre. \2 : échappement du guillemet ouvrant ; un \ ou un guillemet de la valeur s'écrit alors \2\2\ suivi de ce
 				// caractère. Lue jusqu'au guillemet fermant, ou jusqu'à la fin d'un texte coupé
-				'/(' . $name . '#?\\\\*["\']?\s*[:=]\s*(\\\\*)(["\']))(?=\S)(?:\2\2\\\\[\\\\"\']|(?!\2\3).)++/is',
+				'/(' . $name . '#?\\\\*["\']?\s*(?::|=>?)\s*(\\\\*)(["\']))(?=\S)(?:\2\2\\\\[\\\\"\']|(?!\2\3).)++/is',
 				// Nombre : "token":123, remplacé par une chaîne ; ni 0 ni 1 (oui ou non), ni une quantité ("maxToken":4096)
 				'/(\b(?!(?:max|min|nb)(?-i:[_A-Z]))(?:' . $names . ')#?(\\\\*["\'])\s*:\s*)' . $notSecret . '(?![01](?![\w.+-]))[\w.+-]+/i',
 				// Valeur collée, sans guillemets : pwd=abc, token: abc
