@@ -40,6 +40,9 @@ class Monitoring extends eqLogic {
 	 */
 	private const RELEASE_COMMAND = "awk -F'=' '/%s/ { gsub(/\"/, \"\", $2); print $2; exit }' /etc/*-release";
 
+	/** Processeurs reconnus (valeur de lscpu ou de uname -m) : clés d'architecture de getCommands() */
+	private const PROCESSORS = ['x86_64', 'aarch64', 'armv6l', 'armv7l', 'mips64', 'i686', 'i386'];
+
 	/** Canaux publiés de SSH Manager, par source de mise à jour : canaux du Market, branches GitHub */
 	private const SSHMANAGER_CHANNELS = ['market' => ['stable', 'beta'], 'github' => ['master', 'beta']];
 
@@ -1429,7 +1432,7 @@ class Monitoring extends eqLogic {
 		$foundARMv = false;
 		if (!empty($ARMv)) {
 			// check if $ARMv is x86_64 or i686 or i386
-			if (in_array($ARMv, ['x86_64', 'aarch64', 'armv6l', 'armv7l', 'mips64', 'i686', 'i386'])) {
+			if (in_array($ARMv, self::PROCESSORS)) {
 				$foundARMv = true;
 				$archKey = $ARMv;
 				$archKeyType = 'ARMv';
@@ -1489,7 +1492,7 @@ class Monitoring extends eqLogic {
 
 			if (!empty($ARMv)) {
 				// check if $ARMv is x86_64 or i686 or i386
-				if (in_array($ARMv, ['x86_64', 'aarch64', 'armv6l', 'armv7l', 'mips64', 'i686', 'i386'])) {
+				if (in_array($ARMv, self::PROCESSORS)) {
 					$foundARMv = true;
 					$archKey = $ARMv;
 					$archKeyType = 'ARMv';
@@ -1530,6 +1533,16 @@ class Monitoring extends eqLogic {
 				foreach ($distriValues as $distriValue) {
 					if (stripos($distri_name_value, $distriValue) !== false) {
 						$foundDistri = true;
+						if ($distriValue === 'Alpine' && !$foundARMv) {
+							// lscpu est un paquet optionnel d'Alpine : uname -m donne la même valeur
+							$uname_arch = $this->execSSH($hostId, "uname -m", 'ARMvUname');
+							if (in_array($uname_arch, self::PROCESSORS)) {
+								$foundARMv = true;
+								$ARMv = $uname_arch;
+								$archKey = $uname_arch;
+								$archKeyType = 'ARMv (uname)';
+							}
+						}
 						if ($foundARMv) {
 							$archSubKey = $distriValue;
 							$archKeyType .= ' + DistriName';
@@ -1735,7 +1748,10 @@ class Monitoring extends eqLogic {
 				'cpu_temp' => [				
 					1 => ['cmd', "cat /sys/class/thermal/thermal_zone0/temp"] // OK RPi2 : zone du processeur (cpu-thermal)
 				],
-				'hdd' => sprintf($hdd_command, '/$')
+				'hdd' => [
+					1 => ['cmd', sprintf($hdd_command, '/$')],
+					2 => ['cmd', sprintf($hdd_command_alt, '/$')]
+				],
 			],
 			'x86_64' => [ // ARMv
 				'distri_bits' => ['cmd', $distri_bits_command],
